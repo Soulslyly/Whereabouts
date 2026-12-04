@@ -108,6 +108,7 @@ namespace whereabouts
         {
             ++structureFiles;
             std::unordered_map<std::uint32_t, std::uint32_t> cellParents;
+            std::optional<std::size_t> expectedActorRecords;
             RE::BSResourceNiBinaryStream structureStream{std::string(source.GetFilename())};
             if (!structureStream.good() || !structureStream.stream) {
                 ++structureOpenFailures;
@@ -119,6 +120,7 @@ namespace whereabouts
                     Read
                 };
                 StreamFailure streamFailure = StreamFailure::None;
+                std::size_t actorRecordCount = 0;
                 const auto parents = ScanPlacedRecordCellParents(
                     structureStream.stream->totalSize,
                     [&structureStream, &streamFailure](
@@ -139,8 +141,10 @@ namespace whereabouts
                             return false;
                         }
                         return true;
-                    });
+                    },
+                    &actorRecordCount);
                 if (parents) {
+                    expectedActorRecords = actorRecordCount;
                     mappedReferences += parents->size();
                     cellParents.reserve(parents->size());
                     for (const auto& parent : *parents) {
@@ -167,8 +171,11 @@ namespace whereabouts
                 return false;
             }
 
+            bool readError = false;
+            std::size_t nativeActorRecords = 0;
             while (reader->SeekNextForm(false)) {
                 if (reader->GetFormType() != RE::FormType::ActorCharacter) continue;
+                ++nativeActorRecords;
 
                 const auto rawReferenceFormID = reader->currentform.formID;
                 const auto referenceRuntimeFormID = source.GetRuntimeFormID(rawReferenceFormID);
@@ -195,17 +202,26 @@ namespace whereabouts
                     if (!reader->SeekNextSubrecordType(kNameSubrecord) ||
                         reader->GetCurrentSubRecordSize() < sizeof(rawBaseFormID) ||
                         !reader->ReadData(std::addressof(rawBaseFormID), sizeof(rawBaseFormID))) {
+                        readError = true;
                         continue;
                     }
                     candidate.baseRuntimeFormID = source.GetRuntimeFormID(rawBaseFormID);
                 }
                 candidates.push_back(std::move(candidate));
             }
-            return true;
+            // SeekNextForm returns false on termination. Count ACHR headers separately
+            // so an early termination cannot make a partial scan cacheable.
+            return !readError &&
+                (!expectedActorRecords || *expectedActorRecords == nativeActorRecords);
         }
 
-        std::vector<PlacedNpcRecordCandidate> CapturePlacedNpcRecords(
-            RE::TESDataHandler& dataHandler)
+        struct PlacedNpcRecordScan
+        {
+            std::vector<PlacedNpcRecordCandidate> records;
+            bool complete{false};
+        };
+
+        PlacedNpcRecordScan CapturePlacedNpcRecords(RE::TESDataHandler& dataHandler)
         {
             static std::mutex fileScanMutex;
             std::scoped_lock lock(fileScanMutex);
@@ -283,7 +299,14 @@ namespace whereabouts
                 structureParserFailures,
                 mappedReferences,
                 winningWithCells);
-            return winning;
+            const bool complete = scannedFiles > 0 && orderedFiles == scannedFiles &&
+                failedFiles == 0 && structureOpenFailures == 0 &&
+                structureSeekFailures == 0 && structureReadFailures == 0 &&
+                structureParserFailures == 0;
+            if (!complete) {
+                logger::info("Placed NPC record discovery: incomplete scan; retrying on the next rebuild");
+            }
+            return {std::move(winning), complete};
         }
 
         bool IsSearchableActor(const RE::Actor* actor)
@@ -768,13 +791,25 @@ namespace whereabouts
         }
 
         std::expected<std::vector<NpcSnapshot>, IndexFailure> CaptureGameCatalog(
-            RuntimeIndex& index)
+            RuntimeIndex& index,
+            std::optional<std::vector<PlacedNpcRecordCandidate>>& cachedPlacedRecords)
         {
             auto* dataHandler = RE::TESDataHandler::GetSingleton();
             if (!dataHandler) return std::unexpected(IndexFailure::FormsUnavailable);
 
             const auto editorIds = CaptureEditorIds();
-            const auto placedRecords = CapturePlacedNpcRecords(*dataHandler);
+            PlacedNpcRecordScan scan;
+            if (cachedPlacedRecords) {
+                logger::info(
+                    "Placed NPC record discovery: reused {} winning records from this game session",
+                    cachedPlacedRecords->size());
+            } else {
+                scan = CapturePlacedNpcRecords(*dataHandler);
+                if (scan.complete) {
+                    cachedPlacedRecords.emplace(std::move(scan.records));
+                }
+            }
+            const auto& placedRecords = cachedPlacedRecords ? *cachedPlacedRecords : scan.records;
             std::unordered_map<std::uint32_t, RE::NiPointer<RE::Actor>> actorPointers;
 
             std::vector<std::uint32_t> actorArrayIds;
@@ -1094,13 +1129,16 @@ namespace whereabouts
 
     IndexFailure RuntimeIndex::Rebuild(
         std::uint64_t expectedSession,
-        std::span<const std::uint32_t> trackedRuntimeFormIDs)
+        std::span<const std::uint32_t> trackedRuntimeFormIDs,
+        bool rescanPlacedRecords)
     {
         FullBuildTimer timer(lastFullBuildMicroseconds_);
         std::scoped_lock writerLock(writerMutex_);
         if (expectedSession != CurrentSession()) return IndexFailure::BuildFailed;
 
-        auto captured = catalogCapture_ ? catalogCapture_() : CaptureGameCatalog(*this);
+        if (rescanPlacedRecords) cachedPlacedRecords_.reset();
+        auto captured = catalogCapture_ ? catalogCapture_() :
+            CaptureGameCatalog(*this, cachedPlacedRecords_);
         if (!captured) {
             if (expectedSession != CurrentSession()) return IndexFailure::BuildFailed;
             PublishFailureLocked(expectedSession, captured.error());

@@ -32,6 +32,7 @@ namespace whereabouts
         if (requestActive_ && requestSession_ == session) {
             markerRepairRequested_ = MergeMarkerRepairIntent(
                 markerRepairRequested_, reason);
+            placedNpcRescanRequested_ |= reason == IndexRequestReason::Manual;
             return IndexRequestResult::Coalesced;
         }
         if (DecideIndexRequest(readiness, force) == IndexRequestAction::AlreadyReady) {
@@ -40,6 +41,7 @@ namespace whereabouts
         requestActive_ = true;
         requestSession_ = session;
         markerRepairRequested_ = AllowsMarkerRepair(reason);
+        placedNpcRescanRequested_ = reason == IndexRequestReason::Manual;
         if (!services_.queueTask) {
             static_cast<void>(index_.PublishMetadata(
                 session, IndexReadiness::Failed, IndexFailure::TaskInterfaceUnavailable));
@@ -75,47 +77,59 @@ namespace whereabouts
             if (requestActive_ && requestSession_ == session) {
                 markerRepairRequested_ = MergeMarkerRepairIntent(
                     markerRepairRequested_, reason);
+                placedNpcRescanRequested_ |= reason == IndexRequestReason::Manual;
                 return false;
             }
             requestActive_ = true;
             requestSession_ = session;
             markerRepairRequested_ = AllowsMarkerRepair(reason);
+            placedNpcRescanRequested_ = reason == IndexRequestReason::Manual;
         }
         ExecuteBuild(session);
         const auto view = index_.Snapshot();
         return view && view->readiness == IndexReadiness::Ready;
     }
 
+    bool IndexCoordinator::IsBuildPending()
+    {
+        std::scoped_lock lock(requestMutex_);
+        return requestActive_ && requestSession_ == index_.CurrentSession();
+    }
+
     void IndexCoordinator::ExecuteBuild(std::uint64_t session) noexcept
     {
         try {
-            {
+            IndexFailure failure;
+            std::vector<std::uint32_t> trackedIds;
+            bool repairMarkers = false;
+            for (;;) {
+                bool rescanPlacedRecords = false;
+                {
+                    std::scoped_lock lock(requestMutex_);
+                    if (!requestActive_ || requestSession_ != session ||
+                        session != index_.CurrentSession()) {
+                        return;
+                    }
+                    rescanPlacedRecords = placedNpcRescanRequested_;
+                }
+
+                static_cast<void>(index_.PublishMetadata(session, IndexReadiness::Building));
+                trackedIds = services_.captureTrackedRuntimeIds ?
+                    services_.captureTrackedRuntimeIds() : std::vector<std::uint32_t>{};
+                failure = index_.Rebuild(session, trackedIds, rescanPlacedRecords);
                 std::scoped_lock lock(requestMutex_);
-                if (!requestActive_ || requestSession_ != session ||
-                    session != index_.CurrentSession()) {
+                if (requestSession_ != session || session != index_.CurrentSession()) {
+                    logger::info("Discarded stale Search index build for session {}", session);
                     return;
                 }
-            }
-
-            static_cast<void>(index_.PublishMetadata(session, IndexReadiness::Building));
-            const auto trackedIds = services_.captureTrackedRuntimeIds ?
-                services_.captureTrackedRuntimeIds() : std::vector<std::uint32_t>{};
-
-            const auto failure = index_.Rebuild(session, trackedIds);
-            const bool current = session == index_.CurrentSession();
-            bool repairMarkers = false;
-            {
-                std::scoped_lock lock(requestMutex_);
-                if (requestSession_ == session) {
-                    repairMarkers = markerRepairRequested_;
-                    requestActive_ = false;
-                    markerRepairRequested_ = false;
-                }
-            }
-
-            if (!current) {
-                logger::info("Discarded stale Search index build for session {}", session);
-                return;
+                // A manual refresh can arrive after an automatic build has chosen
+                // its scan policy. Complete it before clearing the pending request.
+                if (placedNpcRescanRequested_ && !rescanPlacedRecords) continue;
+                repairMarkers = markerRepairRequested_;
+                requestActive_ = false;
+                markerRepairRequested_ = false;
+                placedNpcRescanRequested_ = false;
+                break;
             }
             if (failure != IndexFailure::None) {
                 if (failure != IndexFailure::FormsUnavailable) {
@@ -173,6 +187,7 @@ namespace whereabouts
             std::scoped_lock lock(requestMutex_);
             requestActive_ = false;
             markerRepairRequested_ = false;
+            placedNpcRescanRequested_ = false;
             requestSession_ = session;
             // A requester that already owned requestMutex_ can observe the new
             // session and publish Queued before this boundary acquires the lock.

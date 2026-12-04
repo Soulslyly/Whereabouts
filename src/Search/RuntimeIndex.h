@@ -69,7 +69,8 @@ namespace whereabouts
 
         [[nodiscard]] IndexFailure Rebuild(
             std::uint64_t expectedSession,
-            std::span<const std::uint32_t> trackedRuntimeFormIDs = {});
+            std::span<const std::uint32_t> trackedRuntimeFormIDs = {},
+            bool rescanPlacedRecords = false);
         [[nodiscard]] RuntimeIndexView Snapshot() const noexcept;
         [[nodiscard]] std::uint64_t CurrentSession() const noexcept;
         [[nodiscard]] RuntimeIndexDiagnostics Diagnostics() const noexcept;
@@ -116,6 +117,7 @@ namespace whereabouts
         LocationCatalogCapture locationCatalogCapture_;
         RuntimeRowCapture runtimeRowCapture_;
         std::vector<std::uint32_t> trackedRuntimeFormIDs_;
+        std::optional<std::vector<PlacedNpcRecordCandidate>> cachedPlacedRecords_;
         mutable std::mutex writerMutex_;
     };
 }

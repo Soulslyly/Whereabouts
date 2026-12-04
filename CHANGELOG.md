@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.4 - Location rendering and save-load performance
+
+- Render only visible location rows in the Locations tab and in Search, including mixed NPC and location results.
+- Reuse complete placed-NPC record scans across saves in the same Skyrim session. Live actors, locations, and tracking are still refreshed per save. Refresh Search Index can rescan the plugins. ([#1](https://github.com/Soulslyly/Whereabouts/issues/1))
+- Keep the Locations sort controls in sync with the table headers.
+
 ## 2.1.3 - Cell travel completion verification
 
 - Verify arrival in the requested cell before reporting Travel to Cell or Location travel as complete.

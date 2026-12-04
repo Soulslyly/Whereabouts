@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <limits>
+#include <memory>
 
 namespace whereabouts::ui
 {
@@ -19,6 +21,12 @@ namespace whereabouts::ui
             Plugin = 2,
             Worldspace = 3
         };
+
+        std::string SingleLineLocationLabel(std::string label)
+        {
+            std::ranges::replace_if(label, [](char ch) { return ch == '\r' || ch == '\n'; }, ' ');
+            return label;
+        }
 
         std::string LocalizedLocationCopyConfirmation(
             const LocationCopySelection& selection) noexcept
@@ -32,6 +40,109 @@ namespace whereabouts::ui
                 TranslateFormat("No {} - copied {} {}.", requested, copied, selection.value) :
                 TranslateFormat("Copied {} {}.", copied, selection.value);
         }
+    }
+
+    void Menu::RenderLocationRows(std::span<const LocationSnapshot> locations)
+    {
+        if (locations.empty()) return;
+
+        const bool showSecondary = ShowsSecondaryResultMetadata(
+            settings_.DensityFor(UiDensityArea::Results));
+        const float rowHeight = ImGuiMCP::GetTextLineHeightWithSpacing() *
+            (showSecondary ? 2.0F : 1.0F);
+        const std::unique_ptr<ImGuiMCP::ImGuiListClipper,
+            decltype(&ImGuiMCP::ImGuiListClipperManager::Destroy)> clipper{
+            ImGuiMCP::ImGuiListClipperManager::Create(),
+            ImGuiMCP::ImGuiListClipperManager::Destroy};
+        if (!clipper) return;
+
+        // Measure the first row so the clipper includes the table's cell padding.
+        const auto rowCount = (std::min)(
+            locations.size(), static_cast<std::size_t>((std::numeric_limits<int>::max)()));
+        const auto showRowTooltip = [this](
+            const std::string& fullText, const std::string& label, float width) {
+            if (fullText != label) DelayedTooltip(fullText.c_str());
+            else OverflowTooltip(label, width);
+        };
+        ImGuiMCP::ImGuiListClipperManager::Begin(clipper.get(), static_cast<int>(rowCount), -1.0F);
+        while (ImGuiMCP::ImGuiListClipperManager::Step(clipper.get())) {
+            for (int index = clipper->DisplayStart; index < clipper->DisplayEnd; ++index) {
+                const auto& location = locations[static_cast<std::size_t>(index)];
+                ImGuiMCP::PushID(static_cast<int>(location.runtimeFormID));
+                ImGuiMCP::TableNextRow(0, rowHeight);
+                RowInteraction interaction;
+                static_cast<void>(ImGuiMCP::TableSetColumnIndex(0));
+                const auto nameHit = BeginRowInteractionCell("##locationName", rowHeight);
+                interaction.Include(nameHit.hovered, nameHit.activated);
+                const auto nameWidth = ImGuiMCP::GetContentRegionAvail().x;
+                const auto nameLabel = SingleLineLocationLabel(location.displayName);
+                ImGuiMCP::TextUnformatted(nameLabel.c_str());
+                const std::string editorID = location.editorID.empty() ? "-" : location.editorID;
+                if (showSecondary) {
+                    showRowTooltip(location.displayName, nameLabel, nameWidth);
+                    const auto editorWidth = ImGuiMCP::GetContentRegionAvail().x;
+                    const auto editorLabel = SingleLineLocationLabel(editorID);
+                    ImGuiMCP::TextColored(
+                        *ImGuiMCP::GetStyleColorVec4(ImGuiMCP::ImGuiCol_TextDisabled),
+                        "%s", editorLabel.c_str());
+                    showRowTooltip(editorID, editorLabel, editorWidth);
+                } else {
+                    const auto tooltip = std::format(
+                        "{}\n{}", location.displayName, editorID);
+                    DelayedTooltip(tooltip.c_str());
+                }
+
+                static_cast<void>(ImGuiMCP::TableSetColumnIndex(1));
+                const auto pluginHit = BeginRowInteractionCell("##locationPlugin", rowHeight);
+                interaction.Include(pluginHit.hovered, pluginHit.activated);
+                const std::string plugin{location.SourcePlugin()};
+                const auto pluginWidth = ImGuiMCP::GetContentRegionAvail().x;
+                const auto pluginLabel = SingleLineLocationLabel(plugin);
+                ImGuiMCP::TextUnformatted(pluginLabel.c_str());
+                const auto formID = std::format("{:08X}", location.runtimeFormID);
+                if (showSecondary) {
+                    showRowTooltip(plugin, pluginLabel, pluginWidth);
+                    const auto formIDWidth = ImGuiMCP::GetContentRegionAvail().x;
+                    ImGuiMCP::TextColored(
+                        *ImGuiMCP::GetStyleColorVec4(ImGuiMCP::ImGuiCol_TextDisabled),
+                        "%s", formID.c_str());
+                    OverflowTooltip(formID, formIDWidth);
+                } else {
+                    const auto tooltip = std::format("{}\n{}", plugin, formID);
+                    DelayedTooltip(tooltip.c_str());
+                }
+
+                static_cast<void>(ImGuiMCP::TableSetColumnIndex(2));
+                const auto worldHit = BeginRowInteractionCell("##locationWorld", rowHeight);
+                interaction.Include(worldHit.hovered, worldHit.activated);
+                const std::string worldspace = location.worldspace.empty() ?
+                    TranslateOwned("Interior") : location.worldspace;
+                const auto worldspaceWidth = ImGuiMCP::GetContentRegionAvail().x;
+                const auto worldspaceLabel = SingleLineLocationLabel(worldspace);
+                ImGuiMCP::TextUnformatted(worldspaceLabel.c_str());
+                if (showSecondary) {
+                    showRowTooltip(worldspace, worldspaceLabel, worldspaceWidth);
+                    if (!location.containingLocation.empty()) {
+                        const auto containingWidth = ImGuiMCP::GetContentRegionAvail().x;
+                        const auto containingLabel = SingleLineLocationLabel(location.containingLocation);
+                        ImGuiMCP::TextColored(
+                            *ImGuiMCP::GetStyleColorVec4(ImGuiMCP::ImGuiCol_TextDisabled),
+                            "%s", containingLabel.c_str());
+                        showRowTooltip(location.containingLocation, containingLabel, containingWidth);
+                    }
+                } else {
+                    const auto tooltip = location.containingLocation.empty() ? worldspace :
+                        std::format("{}\n{}", worldspace, location.containingLocation);
+                    DelayedTooltip(tooltip.c_str());
+                }
+                const bool selected = selectedLocation_ &&
+                    selectedLocation_->runtimeFormID == location.runtimeFormID;
+                ApplyUnifiedRowBackground(interaction, selected);
+                if (interaction.activated) SelectLocation(location);
+                ImGuiMCP::PopID();
+            }
+        }
+        ImGuiMCP::ImGuiListClipperManager::End(clipper.get());
     }
 
     void Menu::RenderLocations()
@@ -73,6 +184,7 @@ namespace whereabouts::ui
             for (int index = 0; index < static_cast<int>(sortNames.size()); ++index) {
                 if (ImGuiMCP::Selectable(sortNames[index], locationSortIndex_ == index)) {
                     locationSortIndex_ = index;
+                    locationSortUiDirty_ = true;
                     RunLocationSearch(locationSearchRefreshState_.Current());
                 }
             }
@@ -80,6 +192,7 @@ namespace whereabouts::ui
         }
         if (wideControls) ImGuiMCP::SameLine();
         if (ImGuiMCP::Checkbox(TranslateText("Ascending"), &locationAscending_)) {
+            locationSortUiDirty_ = true;
             RunLocationSearch(locationSearchRefreshState_.Current());
         }
 
@@ -132,90 +245,32 @@ namespace whereabouts::ui
                         0.24F,
                         static_cast<std::uint32_t>(LocationColumn::Worldspace));
                     ImGuiMCP::TableHeadersRow();
-                    if (auto* specs = ImGuiMCP::TableGetSortSpecs(); specs && specs->SpecsDirty) {
+                    if (locationSortUiDirty_) {
+                        ImGuiMCP::TableSetColumnSortDirection(
+                            locationSortIndex_,
+                            locationAscending_ ? ImGuiMCP::ImGuiSortDirection_Ascending :
+                                                 ImGuiMCP::ImGuiSortDirection_Descending,
+                            false);
+                        locationSortUiDirty_ = false;
+                        if (auto* specs = ImGuiMCP::TableGetSortSpecs()) specs->SpecsDirty = false;
+                    } else if (auto* specs = ImGuiMCP::TableGetSortSpecs(); specs && specs->SpecsDirty) {
                         if (specs->SpecsCount > 0) {
                             const auto& spec = specs->Specs[0];
-                            locationSortIndex_ = spec.ColumnUserID ==
+                            const int sortIndex = spec.ColumnUserID ==
                                 static_cast<std::uint32_t>(LocationColumn::Plugin) ? 1 :
                                 spec.ColumnUserID ==
                                 static_cast<std::uint32_t>(LocationColumn::Worldspace) ? 2 : 0;
-                            locationAscending_ = spec.SortDirection !=
+                            const bool ascending = spec.SortDirection !=
                                 ImGuiMCP::ImGuiSortDirection_Descending;
-                            RunLocationSearch(locationSearchRefreshState_.Current());
+                            if (locationSortIndex_ != sortIndex || locationAscending_ != ascending) {
+                                locationSortIndex_ = sortIndex;
+                                locationAscending_ = ascending;
+                                RunLocationSearch(locationSearchRefreshState_.Current());
+                            }
                         }
                         specs->SpecsDirty = false;
                     }
-                    const bool showSecondary = ShowsSecondaryResultMetadata(
-                        settings_.DensityFor(UiDensityArea::Results));
-                    const float rowHeight = ImGuiMCP::GetTextLineHeightWithSpacing() *
-                        (showSecondary ? 2.0F : 1.0F);
-                    for (const auto& location : locationResults_) {
-                        ImGuiMCP::PushID(static_cast<int>(location.runtimeFormID));
-                        ImGuiMCP::TableNextRow(0, rowHeight);
-                        RowInteraction interaction;
-                        static_cast<void>(ImGuiMCP::TableSetColumnIndex(0));
-                        const auto nameHit = BeginRowInteractionCell("##locationName", rowHeight);
-                        interaction.Include(nameHit.hovered, nameHit.activated);
-                        const auto nameWidth = ImGuiMCP::GetContentRegionAvail().x;
-                        ImGuiMCP::TextUnformatted(location.displayName.c_str());
-                        const std::string editorID = location.editorID.empty() ? "-" : location.editorID;
-                        if (showSecondary) {
-                            OverflowTooltip(location.displayName, nameWidth);
-                            const auto editorWidth = ImGuiMCP::GetContentRegionAvail().x;
-                            ImGuiMCP::TextColored(
-                                *ImGuiMCP::GetStyleColorVec4(ImGuiMCP::ImGuiCol_TextDisabled),
-                                "%s", editorID.c_str());
-                            OverflowTooltip(editorID, editorWidth);
-                        } else {
-                            const auto tooltip = std::format(
-                                "{}\n{}", location.displayName, editorID);
-                            DelayedTooltip(tooltip.c_str());
-                        }
-
-                        static_cast<void>(ImGuiMCP::TableSetColumnIndex(1));
-                        const auto pluginHit = BeginRowInteractionCell("##locationPlugin", rowHeight);
-                        interaction.Include(pluginHit.hovered, pluginHit.activated);
-                        const std::string plugin{location.SourcePlugin()};
-                        const auto pluginWidth = ImGuiMCP::GetContentRegionAvail().x;
-                        ImGuiMCP::TextUnformatted(plugin.c_str());
-                        const auto formID = std::format("{:08X}", location.runtimeFormID);
-                        if (showSecondary) {
-                            OverflowTooltip(plugin, pluginWidth);
-                            const auto formIDWidth = ImGuiMCP::GetContentRegionAvail().x;
-                            ImGuiMCP::TextColored(
-                                *ImGuiMCP::GetStyleColorVec4(ImGuiMCP::ImGuiCol_TextDisabled),
-                                "%s", formID.c_str());
-                            OverflowTooltip(formID, formIDWidth);
-                        } else {
-                            const auto tooltip = std::format("{}\n{}", plugin, formID);
-                            DelayedTooltip(tooltip.c_str());
-                        }
-
-                        static_cast<void>(ImGuiMCP::TableSetColumnIndex(2));
-                        const auto worldHit = BeginRowInteractionCell("##locationWorld", rowHeight);
-                        interaction.Include(worldHit.hovered, worldHit.activated);
-                        const std::string worldspace = location.worldspace.empty() ?
-                            TranslateOwned("Interior") : location.worldspace;
-                        const auto worldspaceWidth = ImGuiMCP::GetContentRegionAvail().x;
-                        ImGuiMCP::TextUnformatted(worldspace.c_str());
-                        if (showSecondary && !location.containingLocation.empty()) {
-                            OverflowTooltip(worldspace, worldspaceWidth);
-                            const auto containingWidth = ImGuiMCP::GetContentRegionAvail().x;
-                            ImGuiMCP::TextColored(
-                                *ImGuiMCP::GetStyleColorVec4(ImGuiMCP::ImGuiCol_TextDisabled),
-                                "%s", location.containingLocation.c_str());
-                            OverflowTooltip(location.containingLocation, containingWidth);
-                        } else if (!showSecondary) {
-                            const auto tooltip = location.containingLocation.empty() ? worldspace :
-                                std::format("{}\n{}", worldspace, location.containingLocation);
-                            DelayedTooltip(tooltip.c_str());
-                        }
-                        const bool selected = selectedLocation_ &&
-                            selectedLocation_->runtimeFormID == location.runtimeFormID;
-                        ApplyUnifiedRowBackground(interaction, selected);
-                        if (interaction.activated) SelectLocation(location);
-                        ImGuiMCP::PopID();
-                    }
+                    RenderLocationRows(locationResults_);
                     ImGuiMCP::EndTable();
                 }
                 if (pushedColors > 0) ImGuiMCP::PopStyleColor(pushedColors);

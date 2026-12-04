@@ -501,8 +501,10 @@ namespace whereabouts::ui
             selectedSource_ = TargetSource::None;
         }
         DrainTrackingCompletions();
+        const bool manualBuildPending = manualRefreshState_ == ManualRefreshState::Waiting &&
+            indexCoordinator_.IsBuildPending();
         const auto view = index_.Snapshot();
-        if (view && manualRefreshState_ == ManualRefreshState::Waiting) {
+        if (view && manualRefreshState_ == ManualRefreshState::Waiting && !manualBuildPending) {
             manualRefreshState_ = ObserveManualRefresh(
                 manualRefreshState_,
                 manualRefreshSession_,

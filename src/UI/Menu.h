@@ -27,6 +27,7 @@
 #include <atomic>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <mutex>
@@ -104,6 +105,7 @@ namespace whereabouts
             [[nodiscard]] std::string NpcLocationLabel(const NpcSnapshot& npc) const;
             void RenderLocationDetails();
             void RenderSearchLocationResults();
+            void RenderLocationRows(std::span<const LocationSnapshot> locations);
             void RenderSearchFilters(bool& searchOptionsChanged, bool& catalogModeChanged);
             void RenderRootModals();
             void RenderCommandConfirmation();
@@ -342,6 +344,7 @@ namespace whereabouts
             ListPaginationState trackedListPagination_{};
             bool ascending_{true};
             bool locationAscending_{true};
+            bool locationSortUiDirty_{false};
             bool favoritesOnly_{false};
             bool trackedOnly_{false};
             bool sameLocationOnly_{false};

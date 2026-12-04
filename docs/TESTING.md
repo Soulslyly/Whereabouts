@@ -17,6 +17,13 @@ Before runtime installation, validate all four Main-archive PEX files with `tool
 
 Configure and build the Debug or Release preset, then run its matching CTest preset. Pure tests cover canonical identity, name/FormID/stable-ID/EditorID search, conservative typo suggestions, spatial presentation, settings, serialization codecs, command policy, tracking lifecycle, row interaction, and UI models. `IndexRuntimeTests.cpp` additionally compiles and executes the same `RuntimeIndex.cpp` and `IndexCoordinator.cpp` used by the DLL, with only SKSE scheduling, tracked-alias capture, marker repair, and game-form capture supplied at their external boundaries. It deterministically covers request coalescing, session/readiness publication, first-open state decisions, scheduler and capture failures, stale build/failure rejection, in-flight invalidation, immutable old views, marker-repair intent, targeted publication, and EditorID retention. Structural tests separately cover Address Library formats 2 and 5, the exported SKSE compatibility declaration, plugin records, UI source contracts, and archive policy. None of these tests proves SMF/SKSE callback timing or player-visible behavior inside Skyrim.
 
+## Location list and save-load regression
+
+1. With Show all results enabled and a catalog of roughly 4,100 locations, open Locations and scroll to the first, middle, and last rows in each result density. Repeat in Search with Locations only and with mixed results in both section orders. Check selection, copy, and travel preview at the bottom. Include a multiline modded name and verify that the name fits on one line in the table while the details retain the full name.
+2. Change Locations sorting from the dropdown, direction checkbox, and each table header. Check that the arrows, controls, and displayed order agree.
+3. Start Skyrim fresh, load a save, then quickload and load another save in the same process. In `Whereabouts.log`, confirm the initial complete placed-NPC scan is followed by `Placed NPC record discovery: reused` on later loads. Check the live NPC, location, and tracked results against each save and measure the loading-screen interval on the same save with the previous release.
+4. Run Refresh Search Index and confirm that it scans the plugins again. If a scan reports a traversal or file-reading failure, check that the next rebuild attempts the scan again. Restart Skyrim and confirm the first load scans again.
+
 ## Runtime target capture
 
 Run these cases on a disposable test profile and save:

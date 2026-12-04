@@ -40,6 +40,7 @@ namespace whereabouts
         [[nodiscard]] IndexRequestResult EnsureReady();
         [[nodiscard]] IndexRequestResult ForceRefresh(IndexRequestReason reason);
         [[nodiscard]] bool RebuildNow(IndexRequestReason reason);
+        [[nodiscard]] bool IsBuildPending();
         void BeginSessionBoundary(bool publishEmpty = true) noexcept;
 
     private:
@@ -51,6 +52,7 @@ namespace whereabouts
         std::mutex requestMutex_;
         bool requestActive_{false};
         bool markerRepairRequested_{false};
+        bool placedNpcRescanRequested_{false};
         std::uint64_t requestSession_{0};
     };
 }

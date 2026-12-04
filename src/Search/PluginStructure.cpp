@@ -36,7 +36,8 @@ namespace whereabouts
     std::expected<std::vector<PlacedRecordCellParent>, PluginStructureError>
         ScanPlacedRecordCellParents(
             std::uint64_t fileSize,
-            const PluginReadAt& readAt)
+            const PluginReadAt& readAt,
+            std::size_t* actorRecordCount)
     {
         if (!readAt || fileSize < kHeaderSize) {
             return std::unexpected(PluginStructureError::InvalidHeader);
@@ -45,6 +46,7 @@ namespace whereabouts
         std::vector<PlacedRecordCellParent> parents;
         std::vector<GroupFrame> groups;
         groups.push_back({fileSize, std::nullopt});
+        std::size_t actors = 0;
         std::uint64_t offset = 0;
 
         while (offset < fileSize) {
@@ -76,8 +78,11 @@ namespace whereabouts
             if (recordSize > groups.back().end - offset) {
                 return std::unexpected(PluginStructureError::InvalidBounds);
             }
-            if (signature == kActorReferenceSignature && groups.back().cell) {
-                parents.push_back({ReadU32(header, 12), *groups.back().cell});
+            if (signature == kActorReferenceSignature) {
+                ++actors;
+                if (groups.back().cell) {
+                    parents.push_back({ReadU32(header, 12), *groups.back().cell});
+                }
             }
             offset += recordSize;
         }
@@ -86,6 +91,7 @@ namespace whereabouts
         if (groups.size() != 1 || offset != fileSize) {
             return std::unexpected(PluginStructureError::InvalidBounds);
         }
+        if (actorRecordCount) *actorRecordCount = actors;
         return parents;
     }
 }

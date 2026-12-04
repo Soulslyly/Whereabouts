@@ -27,5 +27,7 @@ namespace whereabouts
     using PluginReadAt = std::function<bool(std::uint64_t, std::span<std::byte>)>;
 
     [[nodiscard]] std::expected<std::vector<PlacedRecordCellParent>, PluginStructureError>
-        ScanPlacedRecordCellParents(std::uint64_t fileSize, const PluginReadAt& readAt);
+        ScanPlacedRecordCellParents(
+            std::uint64_t fileSize, const PluginReadAt& readAt,
+            std::size_t* actorRecordCount = nullptr);
 }
