@@ -24,6 +24,9 @@ namespace whereabouts
     {
         auto text = PrimarySpatialLabel(spatial);
         const auto secondary = SecondaryWorldspaceLabel(spatial);
+        if (!spatial.cell.empty() && spatial.cell != text && spatial.cell != secondary) {
+            text += " " + spatial.cell;
+        }
         if (!secondary.empty()) text += " " + secondary;
         for (const auto* editorID : {
                  &spatial.locationEditorID,

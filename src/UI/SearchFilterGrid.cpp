@@ -144,24 +144,6 @@ namespace whereabouts::ui
                 searchOptionsChanged = true;
             }
 
-            const auto view = index_.Snapshot();
-            std::vector<std::string> pluginNames;
-            if (view && view->catalog) {
-                pluginNames.reserve(view->catalog->size());
-                for (const auto& npc : *view->catalog) {
-                    if (!npc.SourcePlugin().empty()) pluginNames.emplace_back(npc.SourcePlugin());
-                }
-            }
-            if (view && view->locations && IncludesLocations(searchContent_)) {
-                for (const auto& location : *view->locations) {
-                    if (!location.SourcePlugin().empty()) pluginNames.emplace_back(location.SourcePlugin());
-                }
-            }
-            const auto pluginOptions = BuildTextPickerOptions(pluginNames);
-            std::vector<std::string> locationOptions;
-            if (view && view->catalog && view->locations) {
-                locationOptions = ObservedLocationPickerOptions(*view->catalog, *view->locations);
-            }
             const std::array contentNames{
                 TranslateText("NPCs only"), TranslateText("NPCs and locations"),
                 TranslateText("Locations only")};
@@ -217,6 +199,22 @@ namespace whereabouts::ui
                         ImGuiMCP::SetNextItemWidth(-1.0F);
                         static_cast<void>(ImGuiMCP::InputText(
                             "##WhereaboutsPluginPickerSearch", pluginFilter_.data(), pluginFilter_.size()));
+                        const auto view = index_.Snapshot();
+                        const bool includeLocations = IncludesLocations(searchContent_);
+                        const auto& pluginOptions = pluginOptions_.Get(view, [&] {
+                            std::vector<std::string> names;
+                            names.reserve(view->catalog->size() +
+                                (includeLocations ? view->locations->size() : 0));
+                            for (const auto& npc : *view->catalog) {
+                                if (!npc.SourcePlugin().empty()) names.emplace_back(npc.SourcePlugin());
+                            }
+                            if (includeLocations) {
+                                for (const auto& location : *view->locations) {
+                                    if (!location.SourcePlugin().empty()) names.emplace_back(location.SourcePlugin());
+                                }
+                            }
+                            return BuildTextPickerOptions(names);
+                        }, includeLocations);
                         const auto matches = FilterTextPickerOptions(pluginOptions, pluginFilter_.data(), 50);
                         for (const auto optionIndex : matches.indices) {
                             const auto& option = pluginOptions[optionIndex];
@@ -274,6 +272,10 @@ namespace whereabouts::ui
                             exactLocationFilter_.clear();
                             searchOptionsChanged = true;
                         }
+                        const auto view = index_.Snapshot();
+                        const auto& locationOptions = locationOptions_.Get(view, [&] {
+                            return ObservedLocationPickerOptions(*view->catalog, *view->locations);
+                        });
                         const auto matches = FilterTextPickerOptions(
                             locationOptions, locationFilter_.data(), 50);
                         for (const auto optionIndex : matches.indices) {
@@ -648,7 +650,7 @@ namespace whereabouts::ui
         const auto multiPlugin = [&]<std::size_t Size>(
             const char* comboId, const char* searchId, const char* label,
             std::vector<std::string>& selected, std::array<char, Size>& search,
-            const std::vector<std::string>& options) {
+            TextPickerOptionCache& cachedOptions, ProvenancePluginRole role) {
             bool changed = false;
             const auto value = selected.empty() ? TranslateOwned("Any") : selected.size() == 1 ?
                 selected.front() : TranslateFormat("{} selected", selected.size());
@@ -665,6 +667,9 @@ namespace whereabouts::ui
                 ImGuiMCP::SetNextItemWidth(-1.0F);
                 if (ImGuiMCP::IsWindowAppearing()) ImGuiMCP::SetKeyboardFocusHere();
                 static_cast<void>(ImGuiMCP::InputText(searchId, search.data(), search.size()));
+                const auto& options = cachedOptions.Get(recordView, [&] {
+                    return ProvenancePluginOptions(*recordView->catalog, role);
+                });
                 const auto matches = FilterTextPickerOptions(options, search.data(), 50);
                 for (const auto index : matches.indices) {
                     const auto& option = options[index];
@@ -686,12 +691,6 @@ namespace whereabouts::ui
             }
             return changed;
         };
-        std::vector<std::string> touchingOptions, originalOptions, winningOptions;
-        if (recordView && recordView->catalog) {
-            touchingOptions = ProvenancePluginOptions(*recordView->catalog, ProvenancePluginRole::Touching);
-            originalOptions = ProvenancePluginOptions(*recordView->catalog, ProvenancePluginRole::Original);
-            winningOptions = ProvenancePluginOptions(*recordView->catalog, ProvenancePluginRole::Winning);
-        }
         const auto knownState = [&](const char* id, const char* label, int& value) {
             bool changed = false;
             const auto preview = TriStateFilterPreview(label, knownStates[std::clamp(value, 0, 3)]);
@@ -853,19 +852,19 @@ namespace whereabouts::ui
             case FilterControl::TouchesNpcRecord:
                 searchOptionsChanged |= multiPlugin("##WhereaboutsTouchingPluginFilter", "##WhereaboutsTouchingPluginSearch",
                     densityLabel(advancedDensity, "Touches NPC record", "Touches record", "Touches"),
-                    touchingPluginFilters_, touchingPluginSearch_, touchingOptions);
+                    touchingPluginFilters_, touchingPluginSearch_, touchingPluginOptions_, ProvenancePluginRole::Touching);
                 DelayedTooltip(TranslateText("Touches NPC record"));
                 break;
             case FilterControl::OriginalPlugin:
                 searchOptionsChanged |= multiPlugin("##WhereaboutsOriginalPluginFilter", "##WhereaboutsOriginalPluginSearch",
                     densityLabel(advancedDensity, "Original plugin", "Original", "Original"),
-                    originalPluginFilters_, originalPluginSearch_, originalOptions);
+                    originalPluginFilters_, originalPluginSearch_, originalPluginOptions_, ProvenancePluginRole::Original);
                 DelayedTooltip(TranslateText("Original plugin"));
                 break;
             case FilterControl::WinningPlugin:
                 searchOptionsChanged |= multiPlugin("##WhereaboutsWinningPluginFilter", "##WhereaboutsWinningPluginSearch",
                     densityLabel(advancedDensity, "Winning plugin", "Winning", "Winner"),
-                    winningPluginFilters_, winningPluginSearch_, winningOptions);
+                    winningPluginFilters_, winningPluginSearch_, winningPluginOptions_, ProvenancePluginRole::Winning);
                 DelayedTooltip(TranslateText("Winning plugin"));
                 break;
             case FilterControl::Class: {

@@ -16,26 +16,22 @@ namespace whereabouts
             if (query.empty()) return 0;
             if (value == query) return 0;
             if (value.starts_with(query)) return 1;
-            const auto word = std::string{" "} + std::string{query};
-            if (value.find(word) != std::string_view::npos) return 2;
-            return value.find(query) != std::string_view::npos ? 3 : kNoMatch;
+            auto position = value.find(query);
+            if (position == std::string_view::npos) return kNoMatch;
+            for (; position != std::string_view::npos; position = value.find(query, position + 1)) {
+                if (value[position - 1] == ' ') return 2;
+            }
+            return 3;
         }
 
-        int MatchRank(const LocationSnapshot& row, const ParsedSearchText& parsed) noexcept
+        int NumericIdRank(const LocationSnapshot& row, std::uint32_t formID) noexcept
         {
-            switch (parsed.kind) {
-            case SearchTextKind::NumericFormID:
-                if (parsed.formID == row.runtimeFormID) return 0;
-                return parsed.formID <= 0x00FFFFFF && parsed.formID == row.identity.localID ?
-                    1 : kNoMatch;
-            case SearchTextKind::StableIdentity:
-                return parsed.identity && parsed.identity->localID == row.identity.localID &&
-                    SearchTextEqualsNoexcept(parsed.identity->plugin, row.identity.plugin) ? 0 : kNoMatch;
-            case SearchTextKind::Name:
-                break;
-            }
+            if (formID == row.runtimeFormID) return 0;
+            return formID <= 0x00FFFFFF && formID == row.identity.localID ? 1 : kNoMatch;
+        }
 
-            const auto folded = FoldTextForSearch(parsed.name);
+        int TextMatchRank(const LocationSnapshot& row, std::string_view folded) noexcept
+        {
             const auto nameRank = TextRank(row.searchName, folded);
             if (nameRank != kNoMatch) return nameRank;
             const auto editorRank = TextRank(row.searchEditorID, folded);
@@ -43,12 +39,9 @@ namespace whereabouts
             const auto contextRank = (std::min)(
                 TextRank(row.searchContext, folded),
                 TextRank(row.searchWorldspace, folded));
-            return contextRank == kNoMatch ? kNoMatch : 20 + contextRank;
-        }
-
-        bool ContainsFolded(std::string_view value, const std::optional<std::string>& filter)
-        {
-            return !filter || value.find(FoldTextForSearch(*filter)) != std::string_view::npos;
+            if (contextRank != kNoMatch) return 20 + contextRank;
+            const auto pluginRank = TextRank(row.searchPlugin, folded);
+            return pluginRank == kNoMatch ? kNoMatch : 30 + pluginRank;
         }
     }
 
@@ -57,7 +50,11 @@ namespace whereabouts
         const LocationSearchQuery& query)
     {
         const auto parsed = ParseSearchText(query.text);
-        if (!parsed) return {};
+        if (!parsed) return {.error = parsed.error().message};
+        const auto folded = FoldTextForSearch(parsed->name);
+        const auto foldedPlugin = query.plugin ? FoldTextForSearch(*query.plugin) : std::string{};
+        const auto foldedContext = query.context && !query.contextExact ?
+            FoldTextForSearch(*query.context) : std::string{};
 
         struct RankedRow
         {
@@ -66,6 +63,7 @@ namespace whereabouts
         };
         std::vector<RankedRow> matches;
         matches.reserve(source.size());
+        bool foundNumericId = false;
         for (const auto& row : source) {
             if (!query.selectedPlugins.empty()) {
                 const auto selected = std::ranges::any_of(
@@ -74,7 +72,7 @@ namespace whereabouts
                         return SearchTextEqualsNoexcept(plugin, row.identity.plugin);
                     });
                 if (!selected) continue;
-            } else if (!ContainsFolded(row.searchPlugin, query.plugin)) {
+            } else if (!row.searchPlugin.contains(foldedPlugin)) {
                 continue;
             }
             if (query.context) {
@@ -85,14 +83,37 @@ namespace whereabouts
                         SearchTextEqualsNoexcept(row.containingLocation, *query.context) ||
                         SearchTextEqualsNoexcept(row.worldspace, *query.context);
                     if (!exact) continue;
-                } else if (!ContainsFolded(row.searchContext, query.context) &&
-                           !ContainsFolded(row.searchWorldspace, query.context) &&
-                           !ContainsFolded(row.searchName, query.context) &&
-                           !ContainsFolded(row.searchEditorID, query.context)) {
+                } else if (!row.searchContext.contains(foldedContext) &&
+                           !row.searchWorldspace.contains(foldedContext) &&
+                           !row.searchName.contains(foldedContext) &&
+                           !row.searchEditorID.contains(foldedContext)) {
                     continue;
                 }
             }
-            const auto rank = MatchRank(row, *parsed);
+            int rank = kNoMatch;
+            switch (parsed->kind) {
+            case SearchTextKind::NumericFormID:
+                rank = NumericIdRank(row, parsed->formID);
+                if (!foundNumericId) {
+                    if (rank == kNoMatch) {
+                        rank = TextMatchRank(row, folded);
+                    } else {
+                        // An ID match takes priority over name matches within the active filters.
+                        matches.clear();
+                        foundNumericId = true;
+                    }
+                }
+                break;
+            case SearchTextKind::StableIdentity:
+                if (parsed->identity && parsed->identity->localID == row.identity.localID &&
+                    SearchTextEqualsNoexcept(parsed->identity->plugin, row.identity.plugin)) {
+                    rank = 0;
+                }
+                break;
+            case SearchTextKind::Name:
+                rank = TextMatchRank(row, folded);
+                break;
+            }
             if (rank != kNoMatch) matches.push_back({&row, rank});
         }
 

@@ -235,6 +235,11 @@ namespace whereabouts
             std::vector<std::string> originalPluginFilters_;
             std::vector<std::string> winningPluginFilters_;
             std::string exactLocationFilter_;
+            TextPickerOptionCache pluginOptions_;
+            TextPickerOptionCache locationOptions_;
+            TextPickerOptionCache touchingPluginOptions_;
+            TextPickerOptionCache originalPluginOptions_;
+            TextPickerOptionCache winningPluginOptions_;
             std::vector<RecordFilterOption> factionFilterOptions_;
             std::vector<RecordFilterOption> keywordFilterOptions_;
             std::vector<RecordFilterOption> classFilterOptions_;
@@ -255,6 +260,7 @@ namespace whereabouts
             std::string controllerSearchErrorBackup_;
             SearchRun controllerSearchRunBackup_{SearchRun::Preview};
             std::string searchError_;
+            std::string locationSearchError_;
             std::string settingsStatus_;
             std::string indexRefreshStatus_;
             std::string uninstallStatus_;

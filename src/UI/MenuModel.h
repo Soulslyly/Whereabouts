@@ -20,6 +20,7 @@
 #include <cmath>
 #include <format>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -1284,6 +1285,29 @@ namespace whereabouts::ui
                               SavedEntryAvailability::PluginMissing;
     }
 
+    class TextPickerOptionCache
+    {
+    public:
+        [[nodiscard]] const std::vector<std::string>& Get(
+            const RuntimeIndexView& view, const auto& build, bool includeLocations = false)
+        {
+            if (!view) {
+                view_.reset();
+                options_.clear();
+            } else if (view_.lock() != view || includeLocations_ != includeLocations) {
+                options_ = build();
+                view_ = view;
+                includeLocations_ = includeLocations;
+            }
+            return options_;
+        }
+
+    private:
+        std::weak_ptr<const RuntimeIndexSnapshot> view_;
+        std::vector<std::string> options_;
+        bool includeLocations_{false};
+    };
+
     struct SavedListSearchDocument
     {
         std::string name;
@@ -1300,7 +1324,7 @@ namespace whereabouts::ui
 
     [[nodiscard]] inline SavedListSearchDocument SavedListDocument(const NpcSnapshot& npc)
     {
-        return {
+        SavedListSearchDocument document{
             npc.displayName,
             std::string{npc.SourcePlugin()},
             std::format(
@@ -1319,6 +1343,13 @@ namespace whereabouts::ui
                 npc.spatial.locationEditorID,
                 npc.spatial.cellEditorID,
                 npc.spatial.worldspaceEditorID)};
+        if (npc.recordedCell && npc.recordedCell->Known()) {
+            const auto& cell = *npc.recordedCell;
+            document.location += std::format(
+                " {} {} {}",
+                cell.displayName, cell.editorID, StableIdentitySearchText(cell.identity));
+        }
+        return document;
     }
 
     [[nodiscard]] inline SavedListSearchDocument SavedListDocument(const SavedNpcEntry& entry)

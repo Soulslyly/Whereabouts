@@ -61,7 +61,7 @@ namespace whereabouts
             }
         }
 
-        const auto colon = value.rfind(':');
+        const auto colon = value.find(':');
         if (colon != std::string::npos) {
             const auto plugin = Trim(std::string_view(value).substr(0, colon));
             const auto local = Trim(std::string_view(value).substr(colon + 1));

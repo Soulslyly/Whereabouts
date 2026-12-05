@@ -196,6 +196,10 @@ namespace whereabouts::ui
             RunLocationSearch(locationSearchRefreshState_.Current());
         }
 
+        if (!locationSearchError_.empty()) {
+            const auto message = TranslateFormat("Search error: {}", locationSearchError_);
+            ImGuiMCP::TextWrapped("%s", message.c_str());
+        }
         ImGuiMCP::Spacing();
         const auto available = ImGuiMCP::GetContentRegionAvail();
         const auto layout = ChoosePaneLayout(available.x);

@@ -35,6 +35,7 @@ namespace whereabouts
     {
         std::vector<LocationSnapshot> visible;
         std::size_t total{0};
+        std::string error;
     };
 
     [[nodiscard]] LocationSearchMatches SearchLocations(

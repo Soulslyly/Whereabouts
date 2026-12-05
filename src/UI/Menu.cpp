@@ -412,6 +412,7 @@ namespace whereabouts::ui
             } else {
                 locationResults_.clear();
                 locationResultTotal_ = 0;
+                locationSearchError_.clear();
             }
             return;
         }
@@ -432,18 +433,15 @@ namespace whereabouts::ui
             query.ascending = locationAscending_;
             locationSearchRefreshState_.Select(run);
         }
-        const auto matches = SearchLocations(*source->locations, query);
+        auto matches = SearchLocations(*source->locations, query);
         if (mainSearch) {
-            if (IncludesLocations(searchContent_)) {
-                searchLocationResults_ = matches.visible;
-                searchLocationResultTotal_ = matches.total;
-            } else {
-                searchLocationResults_.clear();
-                searchLocationResultTotal_ = 0;
-            }
+            searchLocationResults_ = std::move(matches.visible);
+            searchLocationResultTotal_ = matches.total;
+            if (searchError_.empty()) searchError_ = std::move(matches.error);
         } else {
-            locationResults_ = matches.visible;
+            locationResults_ = std::move(matches.visible);
             locationResultTotal_ = matches.total;
+            locationSearchError_ = std::move(matches.error);
         }
     }
 
@@ -474,6 +472,7 @@ namespace whereabouts::ui
             openContextualMovementConfirmation_ = false;
             locationResults_.clear();
             searchLocationResults_.clear();
+            locationSearchError_.clear();
             searchSuggestions_.clear();
             searchPaneRatio_ = 0.46F;
             pendingCommand_.reset();

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.0-test.1
+
+- Build Search dropdown options on demand and reuse them until the index changes.
+- Find locations by plugin filename or a numeric fragment when there is no matching ID. Show a search error for malformed plugin IDs.
+- Match interior cell names in the NPC Location filter and recorded cell names in the Inspector and saved lists.
+
 ## 2.1.4 - Location rendering and save-load performance
 
 - Render only visible location rows in the Locations tab and in Search, including mixed NPC and location results.
