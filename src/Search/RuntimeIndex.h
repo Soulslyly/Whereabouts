@@ -34,6 +34,9 @@ namespace whereabouts
     [[nodiscard]] std::vector<PlacedNpcRecordCandidate> SelectWinningPlacedNpcRecords(
         std::span<const PlacedNpcRecordCandidate> candidates);
 
+    // Starts the placed NPC record scan on a background thread; call it once, at Data Loaded.
+    void StartPlacedNpcRecordScan();
+
     [[nodiscard]] std::vector<std::uint32_t> MergeActorDiscoveryCandidateIds(
         std::span<const std::uint32_t> actorArrayIds,
         std::span<const std::uint32_t> globalRegistryIds,

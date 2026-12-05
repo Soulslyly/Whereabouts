@@ -191,6 +191,7 @@ namespace
             logger::info("{} compatibility accepted",
                 whereabouts::MenuFrameworkProviderLabel(frameworkProbe.provider));
         }
+        whereabouts::StartPlacedNpcRecordScan();
         static_cast<void>(whereabouts::ui::InitializeLocalization(
             context->settings.translationLanguage));
         if (!context->serializationReady.load(std::memory_order_acquire) ||

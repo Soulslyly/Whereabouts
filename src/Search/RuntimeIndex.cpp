@@ -15,6 +15,8 @@
 #include <limits>
 #include <string_view>
 #include <mutex>
+#include <optional>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -221,10 +223,31 @@ namespace whereabouts
             bool complete{false};
         };
 
-        PlacedNpcRecordScan CapturePlacedNpcRecords(RE::TESDataHandler& dataHandler)
+        PlacedNpcRecordScan CapturePlacedNpcRecords(
+            RE::TESDataHandler& dataHandler, bool background = false)
         {
             static std::mutex fileScanMutex;
             std::scoped_lock lock(fileScanMutex);
+
+            // The scan started at Data Loaded keeps its result for the first rebuild to take, once;
+            // a later rebuild (a manual refresh) scans again. A background scan that finds a rebuild
+            // already scanned does nothing.
+            static std::optional<std::vector<PlacedNpcRecordCandidate>> backgroundRecords;
+            static bool rebuildScanned = false;
+            if (!background) {
+                rebuildScanned = true;
+                if (backgroundRecords) {
+                    PlacedNpcRecordScan taken{std::move(*backgroundRecords), true};
+                    backgroundRecords.reset();
+                    logger::info(
+                        "Placed NPC record discovery: took {} winning records from the background scan",
+                        taken.records.size());
+                    return taken;
+                }
+            } else if (rebuildScanned) {
+                logger::info("Placed NPC record discovery: background scan skipped, a rebuild scanned first");
+                return {};
+            }
 
             std::vector<PlacedNpcRecordCandidate> candidates;
             std::size_t scannedFiles = 0;
@@ -305,6 +328,10 @@ namespace whereabouts
                 structureParserFailures == 0;
             if (!complete) {
                 logger::info("Placed NPC record discovery: incomplete scan; retrying on the next rebuild");
+            }
+            if (background) {
+                if (complete) backgroundRecords.emplace(std::move(winning));
+                return {};
             }
             return {std::move(winning), complete};
         }
@@ -998,6 +1025,19 @@ namespace whereabouts
             }
             return rebuilt;
         }
+    }
+
+    void StartPlacedNpcRecordScan()
+    {
+        auto* dataHandler = RE::TESDataHandler::GetSingleton();
+        if (!dataHandler) return;
+        // The scan reads the plugin files through readers of its own and touches no live game object,
+        // so it runs on a background thread while the game loads the save; the first save load's
+        // rebuild then takes its result, or waits on the scan's lock for the rest of it.
+        std::thread([dataHandler] {
+            logger::info("Placed NPC record discovery: started on a background thread at Data Loaded");
+            static_cast<void>(CapturePlacedNpcRecords(*dataHandler, true));
+        }).detach();
     }
 
     RuntimeIndex::RuntimeIndex() : RuntimeIndex(
