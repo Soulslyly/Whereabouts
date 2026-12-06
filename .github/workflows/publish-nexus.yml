@@ -121,20 +121,37 @@ jobs:
           with urlopen(request, timeout=30) as response:
               versions = json.load(response)["data"]["versions"]
           version = os.environ["RELEASE_VERSION"]
-          if any(entry["version"] == version for entry in versions):
-              print(f"Nexus file {file_id} already has version {version}; skipping")
-              raise SystemExit(0)
-          target = tuple(map(int, version.split(".")))
-          if any(
-              tuple(map(int, entry["version"].split("."))) > target
-              for entry in versions
+          def version_key(value):
+              return tuple(map(int, value.split(".")))
+
+          stable = [
+              entry for entry in versions
               if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", entry["version"])
-          ):
+          ]
+          target = version_key(version)
+          if any(version_key(entry["version"]) > target for entry in stable):
               raise SystemExit(f"Nexus file {file_id} already has a newer release")
+          existing = [entry for entry in stable if entry["version"] == version]
+          if len(existing) > 1:
+              raise SystemExit(f"Nexus file {file_id} has multiple copies of {version}")
+          previous = max(
+              (entry for entry in stable if version_key(entry["version"]) < target),
+              default=None,
+              key=lambda entry: version_key(entry["version"]),
+          )
+          if previous and sum(entry["version"] == previous["version"] for entry in stable) > 1:
+              raise SystemExit(f"Nexus file {file_id} has multiple possible predecessor files")
           with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-              output.write("upload=true\n")
+              if previous:
+                  output.write(f"previous_version_id={previous['id']}\n")
+              if existing:
+                  output.write(f"version_id={existing[0]['id']}\n")
+                  print(f"Nexus file {file_id} already has version {version}; skipping upload")
+              else:
+                  output.write("upload=true\n")
 
       - name: Upload new Nexus file version
+        id: upload
         if: steps.nexus.outputs.upload == 'true'
         uses: Nexus-Mods/upload-action@98532f7670c27cbecc78fae03fa3e278147827e2 # v1.0.0-beta.11
         with:
@@ -145,7 +162,71 @@ jobs:
           display_name: ${{ matrix.name }}
           description: ${{ matrix.description }}
           category: ${{ matrix.category }}
+          archive_existing_version: ${{ matrix.primary }}
           primary_mod_manager_download: ${{ matrix.primary }}
           update_mod_version: ${{ matrix.primary }}
           mod_id: '7318624463355'
           changelog: ${{ steps.asset.outputs.changelog }}
+
+      - name: Preserve the previous Main file requirements
+        if: matrix.variant == 'Main' && steps.nexus.outputs.previous_version_id != ''
+        shell: python
+        env:
+          NEXUS_API_KEY: ${{ secrets.NEXUSMODS_API_KEY }}
+          PREVIOUS_VERSION_ID: ${{ steps.nexus.outputs.previous_version_id }}
+          CURRENT_VERSION_ID: ${{ steps.upload.outputs.version_id || steps.nexus.outputs.version_id }}
+        run: |
+          import json
+          import os
+          from urllib.request import Request, urlopen
+
+          def requirements_request(version_id, payload=None):
+              url = f"https://api.nexusmods.com/v3/mod-file-versions/{version_id}/dependencies/ranges"
+              return Request(
+                  url,
+                  data=json.dumps(payload).encode("utf-8") if payload is not None else None,
+                  headers={
+                      "apikey": os.environ["NEXUS_API_KEY"],
+                      "Accept": "application/json",
+                      "Content-Type": "application/json",
+                  },
+                  method="PUT" if payload is not None else "GET",
+              )
+
+          def definitions(version_id):
+              with urlopen(requirements_request(version_id), timeout=30) as response:
+                  stored = json.load(response)["dependency_definitions"]
+              return [
+                  {"ranges": [
+                      {
+                          "min_version_id": item["min_version"]["id"],
+                          "max_version_id": item["max_version"]["id"] if item["max_version"] else None,
+                      }
+                      for item in definition["ranges"]
+                  ]}
+                  for definition in stored
+              ]
+
+          def comparable(definitions):
+              return {
+                  frozenset((item["min_version_id"], item["max_version_id"]) for item in entry["ranges"])
+                  for entry in definitions
+              }
+
+          previous_id = os.environ["PREVIOUS_VERSION_ID"]
+          current_id = os.environ["CURRENT_VERSION_ID"]
+          if not current_id or previous_id == current_id:
+              raise SystemExit("Expected two distinct Main file version IDs")
+          expected = definitions(previous_id)
+          actual = comparable(definitions(current_id))
+          expected_set = comparable(expected)
+          if not actual.issubset(expected_set):
+              raise SystemExit("Current Main requirements differ from the previous version; review them before replacing")
+          if actual != expected_set:
+              request = requirements_request(current_id, {"dependency_definitions": expected})
+              with urlopen(request, timeout=30) as response:
+                  if response.status != 204:
+                      raise SystemExit("Nexus did not confirm the Main requirements update")
+              if comparable(definitions(current_id)) != expected_set:
+                  raise SystemExit("Nexus Main requirements verification failed")
+          print(f"Verified {len(expected)} Main file requirement definitions")
