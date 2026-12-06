@@ -86,6 +86,10 @@ namespace whereabouts
             static void __stdcall InspectorCallback();
             static void __stdcall SettingsCallback();
 
+            [[nodiscard]] bool RenderVirtualKeyboardKeys(std::span<char> text) const;
+            [[nodiscard]] static float SearchInputWidthWithKeyboard(float available);
+            [[nodiscard]] bool RenderSearchKeyboard(const char* fieldID, std::span<char> text, bool sameLine,
+                bool submitUnchanged = false);
             void RunSearch(SearchRun run, bool reseedRandom = false);
             void RunLocationSearch(SearchRun run, bool mainSearch = false);
             void RunInspectorSearch();
@@ -106,6 +110,14 @@ namespace whereabouts
             void RenderLocationDetails();
             void RenderSearchLocationResults();
             void RenderLocationRows(std::span<const LocationSnapshot> locations);
+            [[nodiscard]] std::string ResultTableID(ResultTable table, ResultDensity density) const;
+            void SetupNpcResultColumns(std::uint32_t columns, float actionWidth, bool useAction, bool sortable);
+            void SetupLocationResultColumns(std::uint32_t columns);
+            void RenderNpcLocationCell(const NpcSnapshot& npc, bool showSecondary);
+            static bool BeginNpcResultCell(RowInteraction& interaction, NpcTableColumn column,
+                const char* id, float height);
+            [[nodiscard]] std::uint32_t SaveResultColumns(
+                ResultTable table, ResultDensity density, std::uint32_t previous, std::uint32_t available);
             void RenderSearchFilters(bool& searchOptionsChanged, bool& catalogModeChanged);
             void RenderRootModals();
             void RenderCommandConfirmation();
@@ -250,6 +262,7 @@ namespace whereabouts
             RecordOptionMatches visibleClassOptions_;
             RecordOptionMatches visibleVoiceTypeOptions_;
             RecordOptionMatches visibleCombatStyleOptions_;
+            std::vector<char> keyboardDraft_;
             std::string controllerBackup_;
             std::vector<NpcSnapshot> controllerResultsBackup_;
             std::vector<LocationSnapshot> controllerLocationResultsBackup_;
@@ -369,6 +382,9 @@ namespace whereabouts
             bool openPrepareForUninstall_{false};
             bool openLocationTravelConfirmation_{false};
             bool openContextualMovementConfirmation_{false};
+            std::uint32_t columnLayoutResetCount_{0};
+            std::optional<ResultDensity> searchTableDensity_;
+            std::optional<ResultDensity> locationTableDensity_;
             bool openControllerKeyboard_{false};
             bool locationTravelArmed_{false};
             LocationTravelGate locationTravelGate_;

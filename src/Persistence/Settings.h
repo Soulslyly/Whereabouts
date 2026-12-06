@@ -36,6 +36,19 @@ namespace whereabouts
         SuperCompact
     };
 
+    enum class ResultTable
+    {
+        SearchNpcs,
+        SearchLocations,
+        Locations,
+        Favorites,
+        Recent,
+        Tracked
+    };
+
+    inline constexpr std::array<std::string_view, 6> kResultTableNames{
+        "SearchNPCs", "SearchLocations", "Locations", "Favorites", "Recent", "Tracked"};
+
     enum class DensityOverride
     {
         UseGlobal,
@@ -86,9 +99,10 @@ namespace whereabouts
         bool debugLogging{false};
         bool allowUntestedMenuFrameworks{true};
         std::uint32_t recentLimit{20};
-        ControllerKeyboardLayout controllerKeyboardLayout{ControllerKeyboardLayout::Alphabetical};
+        ControllerKeyboardLayout controllerKeyboardLayout{ControllerKeyboardLayout::Qwerty};
         DistanceUnit distanceUnit{DistanceUnit::Meters};
         ResultDensity resultDensity{ResultDensity::Detailed};
+        std::array<std::uint32_t, kResultTableNames.size()> tableColumnVisibility{};
         DensityOverride searchDensity{DensityOverride::UseGlobal};
         DensityOverride filterDensity{DensityOverride::UseGlobal};
         DensityOverride advancedFilterDensity{DensityOverride::UseGlobal};
@@ -103,6 +117,7 @@ namespace whereabouts
         bool shareFavoritesAcrossSaves{false};
         bool enableAdvancedFilters{true};
         bool showActiveFilterNames{true};
+        bool symbolListControls{false};
         bool showCommandConfirmations{true};
         std::uint32_t customCommandExamplesVersion{0};
         std::string rowButtonAction{std::string(kDisabledActionID)};
@@ -112,6 +127,20 @@ namespace whereabouts
         std::array<CustomCommandSettings, kCustomCommandSlotCount> customCommands{};
 
         [[nodiscard]] ResultDensity DensityFor(UiDensityArea area) const noexcept;
+        [[nodiscard]] std::uint32_t TableColumns(ResultTable table, ResultDensity density,
+            std::uint32_t defaults) const noexcept
+        {
+            const auto packed = tableColumnVisibility[static_cast<std::size_t>(table)];
+            const auto mask = (packed >> (8 * static_cast<int>(density))) & 0xFFU;
+            return mask == 0 ? defaults : mask | 1U;
+        }
+
+        void SetTableColumns(ResultTable table, ResultDensity density, std::uint32_t mask) noexcept
+        {
+            auto& packed = tableColumnVisibility[static_cast<std::size_t>(table)];
+            const auto shift = 8 * static_cast<int>(density);
+            packed = (packed & ~(0xFFU << shift)) | (((mask & 0xFFU) | 1U) << shift);
+        }
         void Normalize() noexcept;
     };
 

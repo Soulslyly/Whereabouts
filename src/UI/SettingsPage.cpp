@@ -178,7 +178,7 @@ namespace whereabouts::ui
         const auto densityIndex = settings_.resultDensity == ResultDensity::Compact ? 1 :
             settings_.resultDensity == ResultDensity::SuperCompact ? 2 : 0;
         ImGuiMCP::SetNextItemWidth(180.0F);
-        if (ImGuiMCP::BeginCombo(TranslateText("Global UI density"), resultDensities[densityIndex])) {
+        if (ImGuiMCP::BeginCombo(TranslateText("UI preset"), resultDensities[densityIndex])) {
             for (int index = 0; index < static_cast<int>(resultDensities.size()); ++index) {
                 if (ImGuiMCP::Selectable(resultDensities[index], densityIndex == index)) {
                     settings_.resultDensity = index == 1 ? ResultDensity::Compact :
@@ -188,9 +188,8 @@ namespace whereabouts::ui
             }
             ImGuiMCP::EndCombo();
         }
-        DelayedTooltip(TranslateText(settings_.resultDensity == ResultDensity::SuperCompact ?
-            "Super Compact shows only NPC name and FormID." :
-            "Compact shows one line per NPC."));
+        DelayedTooltip(TranslateText("Presets set the default density and columns. Right-click a result header to change its columns."));
+        saveNow |= ImGuiMCP::Checkbox(TranslateText("Use symbols for list controls"), &settings_.symbolListControls);
         if (ImGuiMCP::CollapsingHeader(TranslateText("Density overrides"))) {
             ImGuiMCP::TextWrapped("%s", TranslateText(
                 "Use Global follows the top-level density. Overrides apply immediately."));
@@ -239,6 +238,15 @@ namespace whereabouts::ui
                 "##WhereaboutsSavedListsDensity", settings_.savedListsDensity);
             renderOverride(TranslateText("NPC Inspector"),
                 "##WhereaboutsInspectorDensity", settings_.inspectorDensity);
+            if (ImGuiMCP::Button(TranslateText("Reset preset customizations"))) {
+                settings_.searchDensity = settings_.filterDensity = settings_.advancedFilterDensity =
+                    settings_.resultsDensity = settings_.selectedNpcDensity = settings_.savedListsDensity =
+                    settings_.inspectorDensity = DensityOverride::UseGlobal;
+                settings_.tableColumnVisibility.fill(0);
+                searchSortUiDirty_ = locationSortUiDirty_ = true;
+                ++columnLayoutResetCount_;
+                saveNow = true;
+            }
         }
         ImGuiMCP::BeginDisabled(settings_.showAllResults);
         int liveResultLimit = static_cast<int>(settings_.liveResultLimit);
@@ -541,6 +549,8 @@ namespace whereabouts::ui
                 "Restore every global Whereabouts setting to its default value?"));
             if (ImGuiMCP::Button(TranslateText("Restore"))) {
                 settings_ = Settings{};
+                ++columnLayoutResetCount_;
+                searchSortUiDirty_ = locationSortUiDirty_ = true;
                 customCommandBuffersLoaded_ = false;
                 ResetFiltersToDefaults();
                 SaveSettings();

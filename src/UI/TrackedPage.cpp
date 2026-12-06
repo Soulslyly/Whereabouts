@@ -109,179 +109,109 @@ namespace whereabouts::ui
                 ImGuiMCP::TextUnformatted(TranslateText("No matching entries."));
             } else {
             const auto pushedColors = PushThemeSafeRowColors();
-            const bool superCompact = IsSuperCompactResultDensity(density);
+            constexpr auto table = ResultTable::Tracked;
+            const auto tableID = ResultTableID(table, density);
             if (ImGuiMCP::BeginTable(
-                    superCompact ? "##WhereaboutsSuperCompactTrackedRows" :
-                                   "##WhereaboutsTrackedRows",
-                    superCompact ? 3 : 4,
+                    tableID.c_str(), 5,
                     ImGuiMCP::ImGuiTableFlags_RowBg |
                         ImGuiMCP::ImGuiTableFlags_BordersInnerH |
                         ImGuiMCP::ImGuiTableFlags_SizingStretchProp |
+                        ImGuiMCP::ImGuiTableFlags_Hideable |
+                        ImGuiMCP::ImGuiTableFlags_NoSavedSettings |
                         ImGuiMCP::ImGuiTableFlags_Resizable |
                         ImGuiMCP::ImGuiTableFlags_Reorderable)) {
-                ImGuiMCP::TableSetupColumn(
-                    TranslateText("NPC"), ImGuiMCP::ImGuiTableColumnFlags_WidthStretch,
-                    superCompact ? 0.70F : 0.43F);
-                if (superCompact) {
-                    ImGuiMCP::TableSetupColumn(
-                        TranslateText("FormID"), ImGuiMCP::ImGuiTableColumnFlags_WidthFixed, 110.0F);
-                } else {
-                    ImGuiMCP::TableSetupColumn(
-                        TranslateText("Status"), ImGuiMCP::ImGuiTableColumnFlags_WidthStretch, 0.12F);
-                    ImGuiMCP::TableSetupColumn(
-                        TranslateText("Location"), ImGuiMCP::ImGuiTableColumnFlags_WidthStretch, 0.31F);
-                }
-                ImGuiMCP::TableSetupColumn(
-                    TranslateText("Action"),
-                    ImGuiMCP::ImGuiTableColumnFlags_WidthFixed,
-                    settings_.rowButtonAction == kDisabledActionID ? 60.0F :
-                        density == ResultDensity::Detailed ? 112.0F : 56.0F);
+                const auto columns = settings_.TableColumns(table, density,
+                    IsSuperCompactResultDensity(density) ? kNpcTableSuperCompactColumns : kNpcTableDetailedColumns);
+                SetupNpcResultColumns(columns, settings_.rowButtonAction == kDisabledActionID ? 60.0F :
+                    density == ResultDensity::Detailed ? 112.0F : 56.0F, true, false);
                 ImGuiMCP::TableHeadersRow();
+                static_cast<void>(SaveResultColumns(table, density, columns, 0b11111U));
 
-                for (std::size_t filteredIndex = 0; filteredIndex < trackedRows.size(); ++filteredIndex) {
-                    if (filteredIndex < page.first || filteredIndex >= pageEnd) continue;
+                const auto renderName = [&](std::string_view label, std::string_view plugin, std::uint32_t formID) {
+                    const auto name = SingleLineResultText(std::string(label));
+                    const auto width = ImGuiMCP::GetContentRegionAvail().x;
+                    ImGuiMCP::TextUnformatted(name.c_str());
+                    const auto identity = std::format("{} / {:08X}", plugin.empty() ? "Dynamic" : plugin, formID);
+                    if (showSecondary) {
+                        OverflowTooltip(name, width);
+                        const auto identityWidth = ImGuiMCP::GetContentRegionAvail().x;
+                        ImGuiMCP::TextColored(*ImGuiMCP::GetStyleColorVec4(ImGuiMCP::ImGuiCol_TextDisabled),
+                            "%s", identity.c_str());
+                        OverflowTooltip(identity, identityWidth);
+                    } else {
+                        const auto tooltip = std::format("{}\n{}", label, identity);
+                        DelayedTooltip(tooltip.c_str());
+                    }
+                };
+                for (std::size_t filteredIndex = page.first;
+                     filteredIndex < (std::min)(pageEnd, trackedRows.size()); ++filteredIndex) {
                     const auto& npc = tracked[trackedRows[filteredIndex]];
                     ImGuiMCP::PushID(static_cast<int>(npc.ReferenceRuntimeID()));
                     ImGuiMCP::TableNextRow(0, rowHeight);
                     RowInteraction interaction;
-                    static_cast<void>(ImGuiMCP::TableSetColumnIndex(0));
-                    const auto nameHit = BeginRowInteractionCell("##trackedNpcCell", rowHeight);
-                    interaction.Include(nameHit.hovered, nameHit.activated);
-                    const auto nameWidth = ImGuiMCP::GetContentRegionAvail().x;
                     const bool selected = selected_ &&
                         selected_->ReferenceRuntimeID() == npc.ReferenceRuntimeID();
-                    ImGuiMCP::TextUnformatted(npc.displayName.c_str());
-                    if (superCompact) {
-                        OverflowTooltip(npc.displayName, nameWidth);
-                        static_cast<void>(ImGuiMCP::TableSetColumnIndex(1));
-                        const auto formIdHit = BeginRowInteractionCell(
-                            "##trackedFormIdCell", rowHeight);
-                        interaction.Include(formIdHit.hovered, formIdHit.activated);
+                    if (BeginNpcResultCell(interaction, NpcTableColumn::Name, "##trackedNpcCell", rowHeight)) {
+                        renderName(npc.displayName, npc.SourcePlugin(), npc.ReferenceRuntimeID());
+                    }
+                    if (BeginNpcResultCell(interaction, NpcTableColumn::Status, "##trackedStatusCell", rowHeight)) {
+                        const bool favorite = npc.StableReference().IsPersistable() &&
+                            std::ranges::any_of(favoriteEntries, [&](const auto& entry) {
+                                return entry.identity == npc.StableReference();
+                            });
+                        RenderDenseStatusBadges(npc, false, selected, favorite);
+                    }
+                    if (BeginNpcResultCell(interaction, NpcTableColumn::Location, "##trackedLocationCell", rowHeight)) {
+                        RenderNpcLocationCell(npc, showSecondary);
+                    }
+                    if (BeginNpcResultCell(interaction, NpcTableColumn::FormID, "##trackedFormIdCell", rowHeight)) {
                         ImGuiMCP::Text("%08X", npc.ReferenceRuntimeID());
-                        static_cast<void>(ImGuiMCP::TableSetColumnIndex(2));
+                    }
+                    if (ImGuiMCP::TableSetColumnIndex(static_cast<int>(NpcTableColumn::Action))) {
                         RenderQuickActionButton(npc, TargetSource::Tracked);
-                        ApplyUnifiedRowBackground(interaction, selected);
-                        HandleNpcRowActivation(interaction, npc, TargetSource::Tracked);
-                        ImGuiMCP::PopID();
-                        continue;
                     }
-                    const auto identity = std::format(
-                        "{} / {:08X}",
-                        npc.SourcePlugin().empty() ? std::string_view{"Dynamic"} : npc.SourcePlugin(),
-                        npc.ReferenceRuntimeID());
-                    if (showSecondary) {
-                        OverflowTooltip(npc.displayName, nameWidth);
-                        const auto identityWidth = ImGuiMCP::GetContentRegionAvail().x;
-                        ImGuiMCP::TextColored(
-                            *ImGuiMCP::GetStyleColorVec4(ImGuiMCP::ImGuiCol_TextDisabled),
-                            "%s",
-                            identity.c_str());
-                        OverflowTooltip(identity, identityWidth);
-                    } else {
-                        const auto tooltip = std::format("{}\n{}", npc.displayName, identity);
-                        DelayedTooltip(tooltip.c_str());
-                    }
-
-                    static_cast<void>(ImGuiMCP::TableSetColumnIndex(1));
-                    const auto statusHit = BeginRowInteractionCell("##trackedStatusCell", rowHeight);
-                    interaction.Include(statusHit.hovered, statusHit.activated);
-                    const bool favorite = npc.StableReference().IsPersistable() &&
-                        std::ranges::any_of(favoriteEntries, [&](const auto& entry) {
-                            return entry.identity == npc.StableReference();
-                        });
-                    RenderDenseStatusBadges(npc, false, selected, favorite);
-                    static_cast<void>(ImGuiMCP::TableSetColumnIndex(2));
-                    const auto locationHit = BeginRowInteractionCell("##trackedLocationCell", rowHeight);
-                    interaction.Include(locationHit.hovered, locationHit.activated);
-                    const auto location = NpcLocationLabel(npc);
-                    const auto locationWidth = ImGuiMCP::GetContentRegionAvail().x;
-                    ImGuiMCP::TextUnformatted(location.c_str());
-                    const auto worldspace = SecondaryWorldspaceLabel(npc.spatial);
-                    if (showSecondary && !worldspace.empty()) {
-                        OverflowTooltip(location, locationWidth);
-                        const auto worldspaceWidth = ImGuiMCP::GetContentRegionAvail().x;
-                        ImGuiMCP::TextColored(
-                            *ImGuiMCP::GetStyleColorVec4(ImGuiMCP::ImGuiCol_TextDisabled),
-                            "%s",
-                            worldspace.c_str());
-                        OverflowTooltip(worldspace, worldspaceWidth);
-                    } else if (!showSecondary) {
-                        const auto tooltip = worldspace.empty() ? location :
-                            std::format("{}\n{}", location, worldspace);
-                        DelayedTooltip(tooltip.c_str());
-                    }
-                    static_cast<void>(ImGuiMCP::TableSetColumnIndex(3));
-                    RenderQuickActionButton(npc, TargetSource::Tracked);
                     ApplyUnifiedRowBackground(interaction, selected);
                     HandleNpcRowActivation(interaction, npc, TargetSource::Tracked);
                     ImGuiMCP::PopID();
                 }
 
-                for (std::size_t filteredIndex = 0; filteredIndex < missingRows.size(); ++filteredIndex) {
-                    const auto combinedIndex = trackedRows.size() + filteredIndex;
-                    if (combinedIndex < page.first || combinedIndex >= pageEnd) continue;
+                const auto firstMissing = page.first > trackedRows.size() ? page.first - trackedRows.size() : 0;
+                const auto lastMissing = pageEnd > trackedRows.size() ?
+                    (std::min)(missingRows.size(), pageEnd - trackedRows.size()) : 0;
+                for (std::size_t filteredIndex = firstMissing; filteredIndex < lastMissing; ++filteredIndex) {
                     const auto& entry = missingBodies[missingRows[filteredIndex]];
-                    const auto entryKey = entry.identity ?
-                        std::format("{}:{:06X}", entry.identity->plugin, entry.identity->localID) :
+                    const auto entryKey = entry.identity ? StableIdentitySearchText(*entry.identity) :
                         std::format("{:08X}", entry.runtimeFormID);
                     ImGuiMCP::PushID(entryKey.c_str());
                     ImGuiMCP::TableNextRow(0, rowHeight);
-                    static_cast<void>(ImGuiMCP::TableSetColumnIndex(0));
-                    const auto name = entry.lastKnownName.empty() ?
-                        std::string{"Unknown NPC"} : entry.lastKnownName;
-                    const auto nameWidth = ImGuiMCP::GetContentRegionAvail().x;
-                    ImGuiMCP::TextUnformatted(name.c_str());
-                    if (superCompact) {
-                        OverflowTooltip(name, nameWidth);
-                        static_cast<void>(ImGuiMCP::TableSetColumnIndex(1));
+                    if (ImGuiMCP::TableSetColumnIndex(static_cast<int>(NpcTableColumn::Name))) {
+                        renderName(entry.lastKnownName.empty() ? "Unknown NPC" : entry.lastKnownName,
+                            entry.identity ? std::string_view(entry.identity->plugin) : std::string_view{},
+                            entry.runtimeFormID);
+                    }
+                    if (ImGuiMCP::TableSetColumnIndex(static_cast<int>(NpcTableColumn::Status))) {
+                        RenderDenseStatusBadges({}, true);
+                    }
+                    if (ImGuiMCP::TableSetColumnIndex(static_cast<int>(NpcTableColumn::Location))) {
+                        const auto location = SingleLineResultText(entry.lastKnownLocation.empty() ?
+                            "Last location unknown" : entry.lastKnownLocation);
+                        const auto width = ImGuiMCP::GetContentRegionAvail().x;
+                        ImGuiMCP::TextUnformatted(location.c_str());
+                        OverflowTooltip(location, width);
+                    }
+                    if (ImGuiMCP::TableSetColumnIndex(static_cast<int>(NpcTableColumn::FormID))) {
                         ImGuiMCP::Text("%08X", entry.runtimeFormID);
-                        static_cast<void>(ImGuiMCP::TableSetColumnIndex(2));
-                        if (ImGuiMCP::Button(TranslateText("Remove Record"))) {
+                    }
+                    if (ImGuiMCP::TableSetColumnIndex(static_cast<int>(NpcTableColumn::Action))) {
+                        if (ImGuiMCP::Button(settings_.symbolListControls ? "X##RemoveRecord" : TranslateText("Remove Record"))) {
                             static_cast<void>(savedNpcs_.RemoveTrackedDeath(entry));
                             ImGuiMCP::PopID();
                             ImGuiMCP::EndTable();
                             if (pushedColors > 0) ImGuiMCP::PopStyleColor(pushedColors);
                             return;
                         }
-                        DelayedTooltip(TranslateText(
-                            "Removes this missing-body history entry."));
-                        ImGuiMCP::PopID();
-                        continue;
+                        DelayedTooltip(TranslateText("Removes this missing-body history entry."));
                     }
-                    const auto plugin = entry.identity && !entry.identity->plugin.empty() ?
-                        entry.identity->plugin : std::string{"Dynamic"};
-                    const auto identity = std::format("{} / {:08X}", plugin, entry.runtimeFormID);
-                    const auto presentation = PresentSecondaryMetadata(
-                        density, name, identity);
-                    if (presentation.visible) {
-                        OverflowTooltip(name, nameWidth);
-                        const auto identityWidth = ImGuiMCP::GetContentRegionAvail().x;
-                        ImGuiMCP::TextColored(
-                            *ImGuiMCP::GetStyleColorVec4(ImGuiMCP::ImGuiCol_TextDisabled),
-                            "%s",
-                            presentation.visible->c_str());
-                        OverflowTooltip(*presentation.visible, identityWidth);
-                    } else {
-                        DelayedTooltip(presentation.tooltip.c_str());
-                    }
-
-                    static_cast<void>(ImGuiMCP::TableSetColumnIndex(1));
-                    RenderDenseStatusBadges({}, true);
-                    static_cast<void>(ImGuiMCP::TableSetColumnIndex(2));
-                    const auto location = entry.lastKnownLocation.empty() ?
-                        std::string{"Last location unknown"} : entry.lastKnownLocation;
-                    const auto locationWidth = ImGuiMCP::GetContentRegionAvail().x;
-                    ImGuiMCP::TextUnformatted(location.c_str());
-                    OverflowTooltip(location, locationWidth);
-                    static_cast<void>(ImGuiMCP::TableSetColumnIndex(3));
-                    if (ImGuiMCP::Button(TranslateText("Remove Record"))) {
-                        static_cast<void>(savedNpcs_.RemoveTrackedDeath(entry));
-                        ImGuiMCP::PopID();
-                        ImGuiMCP::EndTable();
-                        if (pushedColors > 0) ImGuiMCP::PopStyleColor(pushedColors);
-                        return;
-                    }
-                    DelayedTooltip(TranslateText("Removes this missing-body history entry."));
                     ImGuiMCP::PopID();
                 }
                 ImGuiMCP::EndTable();

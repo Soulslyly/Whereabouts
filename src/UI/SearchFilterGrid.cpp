@@ -199,6 +199,7 @@ namespace whereabouts::ui
                         ImGuiMCP::SetNextItemWidth(-1.0F);
                         static_cast<void>(ImGuiMCP::InputText(
                             "##WhereaboutsPluginPickerSearch", pluginFilter_.data(), pluginFilter_.size()));
+                        static_cast<void>(RenderSearchKeyboard("##WhereaboutsPluginPickerSearch", pluginFilter_, false));
                         const auto view = index_.Snapshot();
                         const bool includeLocations = IncludesLocations(searchContent_);
                         const auto& pluginOptions = pluginOptions_.Get(view, [&] {
@@ -266,9 +267,10 @@ namespace whereabouts::ui
                         }
                         if (ImGuiMCP::IsWindowAppearing()) ImGuiMCP::SetKeyboardFocusHere();
                         ImGuiMCP::SetNextItemWidth(-1.0F);
-                        if (ImGuiMCP::InputText(
-                                "##WhereaboutsLocationPickerSearch",
-                                locationFilter_.data(), locationFilter_.size())) {
+                        constexpr auto fieldID = "##WhereaboutsLocationPickerSearch";
+                        const bool typed = ImGuiMCP::InputText(fieldID, locationFilter_.data(), locationFilter_.size());
+                        const bool applied = RenderSearchKeyboard(fieldID, locationFilter_, false);
+                        if (typed || applied) {
                             exactLocationFilter_.clear();
                             searchOptionsChanged = true;
                         }
@@ -626,7 +628,9 @@ namespace whereabouts::ui
                 }
                 ImGuiMCP::SetNextItemWidth(-1.0F);
                 if (ImGuiMCP::IsWindowAppearing()) ImGuiMCP::SetKeyboardFocusHere();
-                if (ImGuiMCP::InputText(searchId, search.data(), search.size())) dirty = true;
+                const bool typed = ImGuiMCP::InputText(searchId, search.data(), search.size());
+                const bool applied = RenderSearchKeyboard(searchId, search, false);
+                if (typed || applied) dirty = true;
                 if (dirty) { visible = FilterRecordOptions(options, search.data(), 50); dirty = false; }
                 for (const auto index : visible.indices) {
                     const auto& option = options[index];
@@ -667,6 +671,7 @@ namespace whereabouts::ui
                 ImGuiMCP::SetNextItemWidth(-1.0F);
                 if (ImGuiMCP::IsWindowAppearing()) ImGuiMCP::SetKeyboardFocusHere();
                 static_cast<void>(ImGuiMCP::InputText(searchId, search.data(), search.size()));
+                static_cast<void>(RenderSearchKeyboard(searchId, search, false));
                 const auto& options = cachedOptions.Get(recordView, [&] {
                     return ProvenancePluginOptions(*recordView->catalog, role);
                 });

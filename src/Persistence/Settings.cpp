@@ -294,8 +294,18 @@ namespace whereabouts
                 }
             }
 
+            if (Lower(section) == "columns") {
+                for (std::size_t index = 0; index < kResultTableNames.size(); ++index) {
+                    if (keyLower != Lower(kResultTableNames[index])) continue;
+                    const auto parsed = integer();
+                    if (!parsed || *parsed > 0x00FFFFFFU) return false;
+                    settings.tableColumnVisibility[index] = *parsed;
+                    return true;
+                }
+            }
             WHEREABOUTS_BOOL("interface.keepopenafterinlinecommand", keepOpenAfterInlineCommand)
             WHEREABOUTS_BOOL("interface.rememberfilters", rememberFilters)
+            WHEREABOUTS_BOOL("interface.symbollistcontrols", symbolListControls)
             if (path == "interface.controllerkeyboardlayout") {
                 const auto parsed = ParseControllerKeyboardLayout(value);
                 if (!parsed) return false;
@@ -418,7 +428,7 @@ namespace whereabouts
         fullResultLimit = std::clamp(fullResultLimit, 50U, 1000U);
         if (controllerKeyboardLayout != ControllerKeyboardLayout::Alphabetical &&
             controllerKeyboardLayout != ControllerKeyboardLayout::Qwerty) {
-            controllerKeyboardLayout = ControllerKeyboardLayout::Alphabetical;
+            controllerKeyboardLayout = ControllerKeyboardLayout::Qwerty;
         }
         if (distanceUnit != DistanceUnit::Meters &&
             distanceUnit != DistanceUnit::Feet &&
@@ -624,6 +634,7 @@ namespace whereabouts
                << "[Interface]\n"
                << "KeepOpenAfterInlineCommand=" << BoolText(settings.keepOpenAfterInlineCommand) << '\n'
                << "RememberFilters=" << BoolText(settings.rememberFilters) << '\n'
+               << "SymbolListControls=" << BoolText(settings.symbolListControls) << '\n'
                << "ControllerKeyboardLayout=" <<
                     ControllerKeyboardLayoutText(settings.controllerKeyboardLayout) << '\n'
                << "DistanceUnit=" << DistanceUnitText(settings.distanceUnit) << '\n'
@@ -641,6 +652,14 @@ namespace whereabouts
                << "ShowAllResults=" << BoolText(settings.showAllResults) << '\n'
                << "EnableAdvancedFilters=" << BoolText(settings.enableAdvancedFilters) << '\n'
                << "ShowActiveFilterNames=" << BoolText(settings.showActiveFilterNames) << '\n';
+        if (std::ranges::any_of(settings.tableColumnVisibility, [](auto value) { return value != 0; })) {
+            output << "\n[Columns]\n";
+            for (std::size_t index = 0; index < kResultTableNames.size(); ++index) {
+                if (const auto value = settings.tableColumnVisibility[index]; value != 0) {
+                    output << kResultTableNames[index] << '=' << value << '\n';
+                }
+            }
+        }
         for (std::size_t index = 0; index < settings.customCommands.size(); ++index) {
             const auto& custom = settings.customCommands[index];
             output << "\n[CustomCommand" << (index + 1) << "]\n"

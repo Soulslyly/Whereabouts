@@ -22,12 +22,6 @@ namespace whereabouts::ui
             Worldspace = 3
         };
 
-        std::string SingleLineLocationLabel(std::string label)
-        {
-            std::ranges::replace_if(label, [](char ch) { return ch == '\r' || ch == '\n'; }, ' ');
-            return label;
-        }
-
         std::string LocalizedLocationCopyConfirmation(
             const LocationCopySelection& selection) noexcept
         {
@@ -40,6 +34,25 @@ namespace whereabouts::ui
                 TranslateFormat("No {} - copied {} {}.", requested, copied, selection.value) :
                 TranslateFormat("Copied {} {}.", copied, selection.value);
         }
+    }
+
+    void Menu::SetupLocationResultColumns(std::uint32_t columns)
+    {
+        using namespace ImGuiMCP;
+        const auto visibility = [columns](int column) {
+            return ResultColumnShown(columns, column) ? 0 : ImGuiTableColumnFlags_DefaultHide;
+        };
+        TableSetupColumn(TranslateText("Location"),
+            ImGuiTableColumnFlags_DefaultSort | ImGuiTableColumnFlags_NoHide,
+            0.46F, static_cast<std::uint32_t>(LocationColumn::Name));
+        TableSetupColumn(TranslateText("Plugin"), visibility(1), 0.30F,
+            static_cast<std::uint32_t>(LocationColumn::Plugin));
+        TableSetupColumn(TranslateText("Worldspace"), visibility(2), 0.24F,
+            static_cast<std::uint32_t>(LocationColumn::Worldspace));
+        TableSetupColumn(TranslateText("FormID"), visibility(3) |
+            ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoSort, 110.0F);
+        TableSetupColumn(TranslateText("EditorID"), visibility(4) |
+            ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_NoSort, 0.24F);
     }
 
     void Menu::RenderLocationRows(std::span<const LocationSnapshot> locations)
@@ -71,69 +84,83 @@ namespace whereabouts::ui
                 ImGuiMCP::PushID(static_cast<int>(location.runtimeFormID));
                 ImGuiMCP::TableNextRow(0, rowHeight);
                 RowInteraction interaction;
-                static_cast<void>(ImGuiMCP::TableSetColumnIndex(0));
-                const auto nameHit = BeginRowInteractionCell("##locationName", rowHeight);
-                interaction.Include(nameHit.hovered, nameHit.activated);
-                const auto nameWidth = ImGuiMCP::GetContentRegionAvail().x;
-                const auto nameLabel = SingleLineLocationLabel(location.displayName);
-                ImGuiMCP::TextUnformatted(nameLabel.c_str());
-                const std::string editorID = location.editorID.empty() ? "-" : location.editorID;
-                if (showSecondary) {
-                    showRowTooltip(location.displayName, nameLabel, nameWidth);
-                    const auto editorWidth = ImGuiMCP::GetContentRegionAvail().x;
-                    const auto editorLabel = SingleLineLocationLabel(editorID);
-                    ImGuiMCP::TextColored(
-                        *ImGuiMCP::GetStyleColorVec4(ImGuiMCP::ImGuiCol_TextDisabled),
-                        "%s", editorLabel.c_str());
-                    showRowTooltip(editorID, editorLabel, editorWidth);
-                } else {
-                    const auto tooltip = std::format(
-                        "{}\n{}", location.displayName, editorID);
-                    DelayedTooltip(tooltip.c_str());
-                }
-
-                static_cast<void>(ImGuiMCP::TableSetColumnIndex(1));
-                const auto pluginHit = BeginRowInteractionCell("##locationPlugin", rowHeight);
-                interaction.Include(pluginHit.hovered, pluginHit.activated);
-                const std::string plugin{location.SourcePlugin()};
-                const auto pluginWidth = ImGuiMCP::GetContentRegionAvail().x;
-                const auto pluginLabel = SingleLineLocationLabel(plugin);
-                ImGuiMCP::TextUnformatted(pluginLabel.c_str());
-                const auto formID = std::format("{:08X}", location.runtimeFormID);
-                if (showSecondary) {
-                    showRowTooltip(plugin, pluginLabel, pluginWidth);
-                    const auto formIDWidth = ImGuiMCP::GetContentRegionAvail().x;
-                    ImGuiMCP::TextColored(
-                        *ImGuiMCP::GetStyleColorVec4(ImGuiMCP::ImGuiCol_TextDisabled),
-                        "%s", formID.c_str());
-                    OverflowTooltip(formID, formIDWidth);
-                } else {
-                    const auto tooltip = std::format("{}\n{}", plugin, formID);
-                    DelayedTooltip(tooltip.c_str());
-                }
-
-                static_cast<void>(ImGuiMCP::TableSetColumnIndex(2));
-                const auto worldHit = BeginRowInteractionCell("##locationWorld", rowHeight);
-                interaction.Include(worldHit.hovered, worldHit.activated);
-                const std::string worldspace = location.worldspace.empty() ?
-                    TranslateOwned("Interior") : location.worldspace;
-                const auto worldspaceWidth = ImGuiMCP::GetContentRegionAvail().x;
-                const auto worldspaceLabel = SingleLineLocationLabel(worldspace);
-                ImGuiMCP::TextUnformatted(worldspaceLabel.c_str());
-                if (showSecondary) {
-                    showRowTooltip(worldspace, worldspaceLabel, worldspaceWidth);
-                    if (!location.containingLocation.empty()) {
-                        const auto containingWidth = ImGuiMCP::GetContentRegionAvail().x;
-                        const auto containingLabel = SingleLineLocationLabel(location.containingLocation);
+                if (ImGuiMCP::TableSetColumnIndex(0)) {
+                    const auto nameHit = BeginRowInteractionCell("##locationName", rowHeight);
+                    interaction.Include(nameHit.hovered, nameHit.activated);
+                    const auto nameWidth = ImGuiMCP::GetContentRegionAvail().x;
+                    const auto nameLabel = SingleLineResultText(location.displayName);
+                    ImGuiMCP::TextUnformatted(nameLabel.c_str());
+                    const std::string editorID = location.editorID.empty() ? "-" : location.editorID;
+                    if (showSecondary) {
+                        showRowTooltip(location.displayName, nameLabel, nameWidth);
+                        const auto editorWidth = ImGuiMCP::GetContentRegionAvail().x;
+                        const auto editorLabel = SingleLineResultText(editorID);
                         ImGuiMCP::TextColored(
                             *ImGuiMCP::GetStyleColorVec4(ImGuiMCP::ImGuiCol_TextDisabled),
-                            "%s", containingLabel.c_str());
-                        showRowTooltip(location.containingLocation, containingLabel, containingWidth);
+                            "%s", editorLabel.c_str());
+                        showRowTooltip(editorID, editorLabel, editorWidth);
+                    } else {
+                        const auto tooltip = std::format(
+                            "{}\n{}", location.displayName, editorID);
+                        DelayedTooltip(tooltip.c_str());
                     }
-                } else {
-                    const auto tooltip = location.containingLocation.empty() ? worldspace :
-                        std::format("{}\n{}", worldspace, location.containingLocation);
-                    DelayedTooltip(tooltip.c_str());
+                }
+                if (ImGuiMCP::TableSetColumnIndex(1)) {
+                    const auto pluginHit = BeginRowInteractionCell("##locationPlugin", rowHeight);
+                    interaction.Include(pluginHit.hovered, pluginHit.activated);
+                    const std::string plugin{location.SourcePlugin()};
+                    const auto pluginWidth = ImGuiMCP::GetContentRegionAvail().x;
+                    const auto pluginLabel = SingleLineResultText(plugin);
+                    ImGuiMCP::TextUnformatted(pluginLabel.c_str());
+                    const auto formID = std::format("{:08X}", location.runtimeFormID);
+                    if (showSecondary) {
+                        showRowTooltip(plugin, pluginLabel, pluginWidth);
+                        const auto formIDWidth = ImGuiMCP::GetContentRegionAvail().x;
+                        ImGuiMCP::TextColored(
+                            *ImGuiMCP::GetStyleColorVec4(ImGuiMCP::ImGuiCol_TextDisabled),
+                            "%s", formID.c_str());
+                        OverflowTooltip(formID, formIDWidth);
+                    } else {
+                        const auto tooltip = std::format("{}\n{}", plugin, formID);
+                        DelayedTooltip(tooltip.c_str());
+                    }
+                }
+                if (ImGuiMCP::TableSetColumnIndex(2)) {
+                    const auto worldHit = BeginRowInteractionCell("##locationWorld", rowHeight);
+                    interaction.Include(worldHit.hovered, worldHit.activated);
+                    const std::string worldspace = location.worldspace.empty() ?
+                        TranslateOwned("Interior") : location.worldspace;
+                    const auto worldspaceWidth = ImGuiMCP::GetContentRegionAvail().x;
+                    const auto worldspaceLabel = SingleLineResultText(worldspace);
+                    ImGuiMCP::TextUnformatted(worldspaceLabel.c_str());
+                    if (showSecondary) {
+                        showRowTooltip(worldspace, worldspaceLabel, worldspaceWidth);
+                        if (!location.containingLocation.empty()) {
+                            const auto containingWidth = ImGuiMCP::GetContentRegionAvail().x;
+                            const auto containingLabel = SingleLineResultText(location.containingLocation);
+                            ImGuiMCP::TextColored(
+                                *ImGuiMCP::GetStyleColorVec4(ImGuiMCP::ImGuiCol_TextDisabled),
+                                "%s", containingLabel.c_str());
+                            showRowTooltip(location.containingLocation, containingLabel, containingWidth);
+                        }
+                    } else {
+                        const auto tooltip = location.containingLocation.empty() ? worldspace :
+                            std::format("{}\n{}", worldspace, location.containingLocation);
+                        DelayedTooltip(tooltip.c_str());
+                    }
+                }
+                if (ImGuiMCP::TableSetColumnIndex(3)) {
+                    const auto hit = BeginRowInteractionCell("##locationFormId", rowHeight);
+                    interaction.Include(hit.hovered, hit.activated);
+                    ImGuiMCP::Text("%08X", location.runtimeFormID);
+                }
+                if (ImGuiMCP::TableSetColumnIndex(4)) {
+                    const auto hit = BeginRowInteractionCell("##locationEditorId", rowHeight);
+                    interaction.Include(hit.hovered, hit.activated);
+                    const auto width = ImGuiMCP::GetContentRegionAvail().x;
+                    const auto label = SingleLineResultText(location.editorID);
+                    ImGuiMCP::TextUnformatted(label.empty() ? "-" : label.c_str());
+                    showRowTooltip(location.editorID, label, width);
                 }
                 const bool selected = selectedLocation_ &&
                     selectedLocation_->runtimeFormID == location.runtimeFormID;
@@ -156,7 +183,8 @@ namespace whereabouts::ui
         ImGuiMCP::SeparatorText(TranslateText("Search locations"));
         ImGuiMCP::Spacing();
         const bool wideControls = UseWideLocationControls(ImGuiMCP::GetContentRegionAvail().x);
-        ImGuiMCP::SetNextItemWidth(wideControls ? 420.0F : -1.0F);
+        ImGuiMCP::SetNextItemWidth(SearchInputWidthWithKeyboard(
+            wideControls ? 420.0F : ImGuiMCP::GetContentRegionAvail().x));
         const auto label = std::format(
             "{}##WhereaboutsLocationSearch", TranslateText("Location name or ID"));
         const bool submitted = ImGuiMCP::InputText(
@@ -167,7 +195,8 @@ namespace whereabouts::ui
         const bool edited = ImGuiMCP::IsItemEdited();
         DelayedTooltip(TranslateText(
             "Search by cell name, EditorID, FormID, plugin, location, or worldspace."));
-        if (submitted) RunLocationSearch(SearchRun::Submitted);
+        const bool applied = RenderSearchKeyboard("##WhereaboutsLocationSearch", locationSearchText_, true, true);
+        if (submitted || applied) RunLocationSearch(SearchRun::Submitted);
         else if (edited && settings_.liveSearch) RunLocationSearch(SearchRun::Preview);
         if (wideControls) ImGuiMCP::SameLine();
         if (ImGuiMCP::Button(TranslateText("Search"))) {
@@ -225,36 +254,42 @@ namespace whereabouts::ui
                 -ImGuiMCP::GetFrameHeightWithSpacing() * 1.35F;
             if (ImGuiMCP::BeginChild("##WhereaboutsLocationRows", {0.0F, resultRowsHeight})) {
                 const auto pushedColors = PushThemeSafeRowColors();
+                const auto density = settings_.DensityFor(UiDensityArea::Results);
+                constexpr auto table = ResultTable::Locations;
+                const auto tableID = ResultTableID(table, density);
                 if (ImGuiMCP::BeginTable(
-                        "##WhereaboutsLocationTable",
-                        3,
+                        tableID.c_str(), 5,
                         ImGuiMCP::ImGuiTableFlags_RowBg |
                             ImGuiMCP::ImGuiTableFlags_BordersInnerH |
                             ImGuiMCP::ImGuiTableFlags_SizingStretchProp |
+                            ImGuiMCP::ImGuiTableFlags_Hideable |
+                            ImGuiMCP::ImGuiTableFlags_NoSavedSettings |
                             ImGuiMCP::ImGuiTableFlags_Resizable |
-                            ImGuiMCP::ImGuiTableFlags_Sortable)) {
-                    ImGuiMCP::TableSetupColumn(
-                        TranslateText("Location"),
-                        ImGuiMCP::ImGuiTableColumnFlags_DefaultSort,
-                        0.46F,
-                        static_cast<std::uint32_t>(LocationColumn::Name));
-                    ImGuiMCP::TableSetupColumn(
-                        TranslateText("Plugin"),
-                        ImGuiMCP::ImGuiTableColumnFlags_None,
-                        0.30F,
-                        static_cast<std::uint32_t>(LocationColumn::Plugin));
-                    ImGuiMCP::TableSetupColumn(
-                        TranslateText("Worldspace"),
-                        ImGuiMCP::ImGuiTableColumnFlags_None,
-                        0.24F,
-                        static_cast<std::uint32_t>(LocationColumn::Worldspace));
+                            ImGuiMCP::ImGuiTableFlags_Reorderable |
+                            ImGuiMCP::ImGuiTableFlags_Sortable |
+                            ImGuiMCP::ImGuiTableFlags_SortTristate)) {
+                    const auto columns = settings_.TableColumns(table, density, kLocationTableColumns);
+                    SetupLocationResultColumns(columns);
                     ImGuiMCP::TableHeadersRow();
+                    const auto visibleColumns = SaveResultColumns(table, density, columns, 0b11111U);
+                    if (locationTableDensity_ != density || visibleColumns != columns) {
+                        locationTableDensity_ = density;
+                        locationSortUiDirty_ = true;
+                    }
                     if (locationSortUiDirty_) {
-                        ImGuiMCP::TableSetColumnSortDirection(
-                            locationSortIndex_,
-                            locationAscending_ ? ImGuiMCP::ImGuiSortDirection_Ascending :
-                                                 ImGuiMCP::ImGuiSortDirection_Descending,
-                            false);
+                        for (int index = 0; index < 3; ++index) {
+                            if (ResultColumnShown(visibleColumns, index)) {
+                                ImGuiMCP::TableSetColumnSortDirection(
+                                    index, ImGuiMCP::ImGuiSortDirection_None, false);
+                            }
+                        }
+                        if (ResultColumnShown(visibleColumns, locationSortIndex_)) {
+                            ImGuiMCP::TableSetColumnSortDirection(
+                                locationSortIndex_,
+                                locationAscending_ ? ImGuiMCP::ImGuiSortDirection_Ascending :
+                                                     ImGuiMCP::ImGuiSortDirection_Descending,
+                                false);
+                        }
                         locationSortUiDirty_ = false;
                         if (auto* specs = ImGuiMCP::TableGetSortSpecs()) specs->SpecsDirty = false;
                     } else if (auto* specs = ImGuiMCP::TableGetSortSpecs(); specs && specs->SpecsDirty) {
@@ -271,12 +306,19 @@ namespace whereabouts::ui
                                 locationAscending_ = ascending;
                                 RunLocationSearch(locationSearchRefreshState_.Current());
                             }
+                        } else if (ResultColumnShown(visibleColumns, locationSortIndex_)) {
+                            locationSortIndex_ = 0;
+                            locationAscending_ = true;
+                            ImGuiMCP::TableSetColumnSortDirection(
+                                0, ImGuiMCP::ImGuiSortDirection_Ascending, false);
+                            RunLocationSearch(locationSearchRefreshState_.Current());
                         }
                         specs->SpecsDirty = false;
                     }
                     RenderLocationRows(locationResults_);
                     ImGuiMCP::EndTable();
                 }
+                ImGuiMCP::Dummy({0.0F, ImGuiMCP::GetTextLineHeightWithSpacing()});
                 if (pushedColors > 0) ImGuiMCP::PopStyleColor(pushedColors);
             }
             ImGuiMCP::EndChild();

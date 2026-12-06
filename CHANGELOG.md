@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.0-test.3
+
+- Measure the actual NPC result row height for clipping, and give the dedicated Locations list the same end clearance.
+- Default to QWERTY and provide the virtual keyboard in every search field, including filter pickers. Add punctuation for plugin IDs and names.
+- Use Detailed, Compact, and Super Compact as UI presets, with per-area overrides and right-click result column controls. Add optional symbols for list controls.
+- Use the searchable colon format when copying a recorded cell identity from NPC details.
+
 ## 2.2.0-test.2
 
 - Record startup, save load, and Search-index milestones in WhereaboutsTiming.log across game launches.

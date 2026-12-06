@@ -42,15 +42,13 @@ namespace whereabouts::ui
         const auto placement = ChooseInspectorSearchPlacement(availableWidth);
 
         const auto renderSearch = [&] {
-            ImGuiMCP::SetNextItemWidth(-1.0F);
-            if (ImGuiMCP::InputText(
-                    "##WhereaboutsInspectorSearch",
-                    inspectorSearchText_.data(),
-                    inspectorSearchText_.size())) {
-                RunInspectorSearch();
-            }
+            constexpr auto fieldID = "##WhereaboutsInspectorSearch";
+            ImGuiMCP::SetNextItemWidth(SearchInputWidthWithKeyboard(ImGuiMCP::GetContentRegionAvail().x));
+            const bool typed = ImGuiMCP::InputText(fieldID, inspectorSearchText_.data(), inspectorSearchText_.size());
             DelayedTooltip(TranslateText(
                 "Search by NPC name, plugin, EditorID, FormID, identity, or location."));
+            const bool applied = RenderSearchKeyboard(fieldID, inspectorSearchText_, true);
+            if (typed || applied) RunInspectorSearch();
         };
 
         const auto renderCandidates = [&] {
@@ -75,7 +73,7 @@ namespace whereabouts::ui
                 ImGuiMCP::PushID(static_cast<int>(npc.ReferenceRuntimeID()));
                 const auto label = std::format(
                     "{}\n{:08X}###WhereaboutsInspectorCandidate",
-                    npc.displayName,
+                    SingleLineResultText(npc.displayName),
                     npc.ReferenceRuntimeID());
                 const bool activated = ImGuiMCP::Selectable(
                     label.c_str(),

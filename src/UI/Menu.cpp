@@ -450,6 +450,7 @@ namespace whereabouts::ui
         if (sessionResetRequested_.exchange(false)) {
             tracking_.SetUninstallLocked(false);
             ResetFiltersToDefaults();
+            keyboardDraft_.clear();
             favoriteListSearch_.fill('\0');
             recentListSearch_.fill('\0');
             trackedListSearch_.fill('\0');
@@ -1324,8 +1325,7 @@ namespace whereabouts::ui
                         "Recorded cell: Unknown. The winning placed NPC record did not provide an exact owning cell, so Whereabouts cannot offer Travel to Cell."));
                 } else {
                     const auto& cell = *npc.recordedCell;
-                    const auto stable = std::format(
-                        "{}|{:06X}", cell.identity.plugin, cell.identity.localID);
+                    const auto stable = StableIdentitySearchText(cell.identity);
                     const auto runtime = cell.runtimeFormID == 0 ? std::string{} :
                         std::format("{:08X}", cell.runtimeFormID);
                     const auto type = TranslateOwned(cell.interior ? "Interior" : "Exterior");
@@ -1753,6 +1753,86 @@ namespace whereabouts::ui
         DelayedTooltip(
             tooltip.c_str(),
             unavailable.empty() ? 0 : ImGuiMCP::ImGuiHoveredFlags_AllowWhenDisabled);
+    }
+
+    std::string Menu::ResultTableID(ResultTable table, ResultDensity density) const
+    {
+        return std::format("##Whereabouts{}{}-{}", kResultTableNames[static_cast<std::size_t>(table)],
+            static_cast<int>(density), columnLayoutResetCount_);
+    }
+
+    void Menu::SetupNpcResultColumns(std::uint32_t columns, float actionWidth, bool useAction, bool sortable)
+    {
+        using namespace ImGuiMCP;
+        const auto visibility = [columns](NpcTableColumn column) {
+            return ResultColumnShown(columns, static_cast<int>(column)) ? 0 : ImGuiTableColumnFlags_DefaultHide;
+        };
+        TableSetupColumn(TranslateText("NPC"),
+            ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_NoHide |
+                (sortable ? ImGuiTableColumnFlags_DefaultSort : 0),
+            0.48F, 1);
+        TableSetupColumn(TranslateText("Status"),
+            ImGuiTableColumnFlags_WidthStretch | visibility(NpcTableColumn::Status), 0.14F, 2);
+        TableSetupColumn(TranslateText("Location"),
+            ImGuiTableColumnFlags_WidthStretch | visibility(NpcTableColumn::Location), 0.38F, 3);
+        TableSetupColumn(TranslateText("FormID"),
+            ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoSort | visibility(NpcTableColumn::FormID),
+            110.0F);
+        TableSetupColumn(TranslateText("Action"),
+            ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoSort |
+                visibility(NpcTableColumn::Action) | (useAction ? 0 : ImGuiTableColumnFlags_Disabled),
+            actionWidth);
+    }
+
+    std::uint32_t Menu::SaveResultColumns(
+        ResultTable table, ResultDensity density, std::uint32_t previous, std::uint32_t available)
+    {
+        using GetColumnFlags = decltype(&ImGuiMCP::TableGetColumnFlags);
+        static const auto flags = GetMenuFrameworkFunction<GetColumnFlags>("igTableGetColumnFlags");
+        if (!flags) return previous;
+
+        auto mask = previous & ~available;
+        for (int index = 0; index < 5; ++index) {
+            if (ResultColumnShown(available, index) && (flags(index) & ImGuiMCP::ImGuiTableColumnFlags_IsEnabled)) {
+                mask |= 1U << index;
+            }
+        }
+        if (mask != previous) {
+            settings_.SetTableColumns(table, density, mask);
+            if (const auto saved = settingsRepository_.Save(settings_); !saved) {
+                settingsStatus_ = TranslateFormat("Settings error: {}", saved.error());
+            }
+        }
+        return mask;
+    }
+
+    bool Menu::BeginNpcResultCell(RowInteraction& interaction, NpcTableColumn column,
+        const char* id, float height)
+    {
+        if (!ImGuiMCP::TableSetColumnIndex(static_cast<int>(column))) return false;
+        const auto hit = BeginRowInteractionCell(id, height);
+        interaction.Include(hit.hovered, hit.activated);
+        return true;
+    }
+
+    void Menu::RenderNpcLocationCell(const NpcSnapshot& npc, bool showSecondary)
+    {
+        const auto location = NpcLocationLabel(npc);
+        const auto width = ImGuiMCP::GetContentRegionAvail().x;
+        const auto locationLabel = SingleLineResultText(location);
+        ImGuiMCP::TextUnformatted(locationLabel.c_str());
+        const auto worldspace = SecondaryWorldspaceLabel(npc.spatial);
+        if (showSecondary && !worldspace.empty()) {
+            OverflowTooltip(locationLabel, width);
+            const auto worldspaceWidth = ImGuiMCP::GetContentRegionAvail().x;
+            const auto worldspaceLabel = SingleLineResultText(worldspace);
+            ImGuiMCP::TextColored(*ImGuiMCP::GetStyleColorVec4(ImGuiMCP::ImGuiCol_TextDisabled),
+                "%s", worldspaceLabel.c_str());
+            OverflowTooltip(worldspaceLabel, worldspaceWidth);
+        } else {
+            const auto tooltip = worldspace.empty() ? location : std::format("{}\n{}", location, worldspace);
+            DelayedTooltip(tooltip.c_str());
+        }
     }
 
     void Menu::RenderRootModals()
@@ -2589,12 +2669,11 @@ namespace whereabouts::ui
         const auto available = placement == ListSearchPlacement::BesideAction ?
             (std::max)(1.0F, toolbarWidth - actionWidth - spacing) :
             (std::max)(1.0F, ImGuiMCP::GetContentRegionAvail().x);
-        ImGuiMCP::SetNextItemWidth((std::min)(360.0F, available));
-        if (!ImGuiMCP::InputTextWithHint(id, TranslateText("Search list..."), query.data(), query.size())) {
-            return false;
-        }
-        ResetListPaginationForQuery(pagination);
-        return true;
+        ImGuiMCP::SetNextItemWidth(SearchInputWidthWithKeyboard((std::min)(360.0F, available)));
+        const bool typed = ImGuiMCP::InputTextWithHint(id, TranslateText("Search list..."), query.data(), query.size());
+        const bool applied = RenderSearchKeyboard(id, query, true);
+        if (typed || applied) ResetListPaginationForQuery(pagination);
+        return typed || applied;
     }
 
     void Menu::RenderSavedListPagination(
@@ -2607,12 +2686,14 @@ namespace whereabouts::ui
         const auto page = VisibleSavedListPage(filteredCount, pageCapacity, pagination);
         ImGuiMCP::PushID(id);
         ImGuiMCP::BeginDisabled(pagination.showAll || page.page == 0);
-        if (ImGuiMCP::Button(TranslateText("Previous"))) --pagination.page;
+        if (ImGuiMCP::Button(settings_.symbolListControls ? "<##Previous" : TranslateText("Previous"))) --pagination.page;
         ImGuiMCP::EndDisabled();
+        if (settings_.symbolListControls) DelayedTooltip(TranslateText("Previous"));
         ImGuiMCP::SameLine();
         ImGuiMCP::BeginDisabled(pagination.showAll || page.page + 1 >= page.pageCount);
-        if (ImGuiMCP::Button(TranslateText("Next"))) ++pagination.page;
+        if (ImGuiMCP::Button(settings_.symbolListControls ? ">##Next" : TranslateText("Next"))) ++pagination.page;
         ImGuiMCP::EndDisabled();
+        if (settings_.symbolListControls) DelayedTooltip(TranslateText("Next"));
         ImGuiMCP::SameLine();
         const auto pageLabel = TranslateFormat("Page {} of {}", page.page + 1, page.pageCount);
         ImGuiMCP::TextUnformatted(pageLabel.c_str());
@@ -2705,36 +2786,26 @@ namespace whereabouts::ui
         const auto page = VisibleSavedListPage(filteredRows.size(), pageCapacity, pagination);
 
         const auto pushedColors = PushThemeSafeRowColors();
-        const bool superCompact = IsSuperCompactResultDensity(density);
+        const auto table = source == TargetSource::Favorite ? ResultTable::Favorites : ResultTable::Recent;
+        const auto tableID = ResultTableID(table, density);
         if (!ImGuiMCP::BeginTable(
-                superCompact ? "##WhereaboutsSuperCompactSavedEntries" :
-                               "##WhereaboutsSavedEntries",
-                superCompact ? 3 : 4,
+                tableID.c_str(), 5,
                 ImGuiMCP::ImGuiTableFlags_RowBg | ImGuiMCP::ImGuiTableFlags_BordersInnerH |
                     ImGuiMCP::ImGuiTableFlags_SizingStretchProp |
+                    ImGuiMCP::ImGuiTableFlags_Hideable |
+                    ImGuiMCP::ImGuiTableFlags_NoSavedSettings |
                     ImGuiMCP::ImGuiTableFlags_Resizable |
                     ImGuiMCP::ImGuiTableFlags_Reorderable)) {
             if (pushedColors > 0) ImGuiMCP::PopStyleColor(pushedColors);
             return;
         }
-        ImGuiMCP::TableSetupColumn(
-            TranslateText("NPC"), ImGuiMCP::ImGuiTableColumnFlags_WidthStretch,
-            superCompact ? 0.70F : 0.43F);
-        if (superCompact) {
-            ImGuiMCP::TableSetupColumn(
-                TranslateText("FormID"), ImGuiMCP::ImGuiTableColumnFlags_WidthFixed, 110.0F);
-        } else {
-            ImGuiMCP::TableSetupColumn(
-                TranslateText("Status"), ImGuiMCP::ImGuiTableColumnFlags_WidthStretch, 0.12F);
-            ImGuiMCP::TableSetupColumn(
-                TranslateText("Location"), ImGuiMCP::ImGuiTableColumnFlags_WidthStretch, 0.31F);
-        }
-        ImGuiMCP::TableSetupColumn(
-            TranslateText("Action"),
-            ImGuiMCP::ImGuiTableColumnFlags_WidthFixed,
+        const auto columns = settings_.TableColumns(table, density,
+            IsSuperCompactResultDensity(density) ? kNpcTableSuperCompactColumns : kNpcTableDetailedColumns);
+        SetupNpcResultColumns(columns,
             settings_.rowButtonAction == kDisabledActionID ? 90.0F :
-                density == ResultDensity::Detailed ? 225.0F : 145.0F);
+                density == ResultDensity::Detailed ? 225.0F : 145.0F, true, false);
         ImGuiMCP::TableHeadersRow();
+        static_cast<void>(SaveResultColumns(table, density, columns, 0b11111U));
 
         for (std::size_t pageIndex = 0; pageIndex < page.count; ++pageIndex) {
             const auto index = filteredRows[page.first + pageIndex];
@@ -2742,112 +2813,73 @@ namespace whereabouts::ui
             const auto snapshot = FindSnapshot(entry.identity);
             const bool selected = snapshot && selected_ &&
                 selected_->ReferenceRuntimeID() == snapshot->ReferenceRuntimeID();
-            const auto availability = ClassifySavedEntryAvailability(
-                snapshot.has_value(), index_.IsPluginLoaded(entry.identity.plugin));
             ImGuiMCP::PushID(static_cast<int>(index));
             ImGuiMCP::TableNextRow(0, rowHeight);
             RowInteraction interaction;
-            static_cast<void>(ImGuiMCP::TableSetColumnIndex(0));
-            const auto nameHit = BeginRowInteractionCell("##savedNpcCell", rowHeight);
-            interaction.Include(nameHit.hovered, nameHit.activated);
-            const auto name = entry.lastKnownName.empty() ? entry.identity.plugin : entry.lastKnownName;
-            const auto nameWidth = ImGuiMCP::GetContentRegionAvail().x;
-            ImGuiMCP::TextUnformatted(name.c_str());
-            if (superCompact) {
-                OverflowTooltip(name, nameWidth);
-                static_cast<void>(ImGuiMCP::TableSetColumnIndex(1));
-                const auto formIdHit = BeginRowInteractionCell(
-                    "##savedFormIdCell", rowHeight);
-                interaction.Include(formIdHit.hovered, formIdHit.activated);
-                if (snapshot) {
-                    ImGuiMCP::Text("%08X", snapshot->ReferenceRuntimeID());
+            if (BeginNpcResultCell(interaction, NpcTableColumn::Name, "##savedNpcCell", rowHeight)) {
+                const auto name = SingleLineResultText(entry.lastKnownName.empty() ? entry.identity.plugin : entry.lastKnownName);
+                const auto nameWidth = ImGuiMCP::GetContentRegionAvail().x;
+                ImGuiMCP::TextUnformatted(name.c_str());
+                const auto identity = snapshot ?
+                    std::format("{} / {:08X}",
+                        snapshot->SourcePlugin().empty() ? "Dynamic" : snapshot->SourcePlugin(),
+                        snapshot->ReferenceRuntimeID()) :
+                    StableIdentitySearchText(entry.identity);
+                if (showSecondary) {
+                    OverflowTooltip(name, nameWidth);
+                    const auto identityWidth = ImGuiMCP::GetContentRegionAvail().x;
+                    ImGuiMCP::TextColored(*ImGuiMCP::GetStyleColorVec4(ImGuiMCP::ImGuiCol_TextDisabled),
+                        "%s", identity.c_str());
+                    OverflowTooltip(identity, identityWidth);
                 } else {
-                    ImGuiMCP::Text("%06X", entry.identity.localID);
-                }
-            } else {
-            const auto identity = snapshot ?
-                std::format("{} / {:08X}",
-                    snapshot->SourcePlugin().empty() ? "Dynamic" : snapshot->SourcePlugin(),
-                    snapshot->ReferenceRuntimeID()) :
-                std::format("{}:{:06X}", entry.identity.plugin, entry.identity.localID);
-            if (showSecondary) {
-                OverflowTooltip(name, nameWidth);
-                const auto identityWidth = ImGuiMCP::GetContentRegionAvail().x;
-                ImGuiMCP::TextColored(
-                    *ImGuiMCP::GetStyleColorVec4(ImGuiMCP::ImGuiCol_TextDisabled),
-                    "%s",
-                    identity.c_str());
-                OverflowTooltip(identity, identityWidth);
-            } else {
-                const auto tooltip = std::format("{}\n{}", name, identity);
-                DelayedTooltip(tooltip.c_str());
-            }
-
-            static_cast<void>(ImGuiMCP::TableSetColumnIndex(1));
-            const auto statusHit = BeginRowInteractionCell("##savedStatusCell", rowHeight);
-            interaction.Include(statusHit.hovered, statusHit.activated);
-            if (snapshot) {
-                const bool favorite = snapshot->StableReference().IsPersistable() &&
-                    std::ranges::any_of(favoriteEntries, [&](const auto& favoriteEntry) {
-                        return favoriteEntry.identity == snapshot->StableReference();
-                    });
-                RenderDenseStatusBadges(*snapshot, false, selected, favorite);
-            } else {
-                const auto status = TranslateText(
-                    availability == SavedEntryAvailability::PluginMissing ?
-                        "Plugin missing" : "NPC unavailable");
-                ImGuiMCP::TextColored(
-                    *ImGuiMCP::GetStyleColorVec4(ImGuiMCP::ImGuiCol_TextDisabled),
-                    "%s",
-                    status);
-            }
-            static_cast<void>(ImGuiMCP::TableSetColumnIndex(2));
-            const auto locationHit = BeginRowInteractionCell("##savedLocationCell", rowHeight);
-            interaction.Include(locationHit.hovered, locationHit.activated);
-            if (snapshot) {
-                const auto location = NpcLocationLabel(*snapshot);
-                const auto locationWidth = ImGuiMCP::GetContentRegionAvail().x;
-                ImGuiMCP::TextUnformatted(location.c_str());
-                const auto worldspace = SecondaryWorldspaceLabel(snapshot->spatial);
-                if (showSecondary && !worldspace.empty()) {
-                    OverflowTooltip(location, locationWidth);
-                    const auto worldspaceWidth = ImGuiMCP::GetContentRegionAvail().x;
-                    ImGuiMCP::TextColored(
-                        *ImGuiMCP::GetStyleColorVec4(ImGuiMCP::ImGuiCol_TextDisabled),
-                        "%s",
-                        worldspace.c_str());
-                    OverflowTooltip(worldspace, worldspaceWidth);
-                } else if (!showSecondary) {
-                    const auto tooltip = worldspace.empty() ? location :
-                        std::format("{}\n{}", location, worldspace);
+                    const auto tooltip = std::format("{}\n{}", name, identity);
                     DelayedTooltip(tooltip.c_str());
                 }
-            } else {
-                ImGuiMCP::TextUnformatted("-");
             }
+            if (BeginNpcResultCell(interaction, NpcTableColumn::Status, "##savedStatusCell", rowHeight)) {
+                if (snapshot) {
+                    const bool favorite = snapshot->StableReference().IsPersistable() &&
+                        std::ranges::any_of(favoriteEntries, [&](const auto& favoriteEntry) {
+                            return favoriteEntry.identity == snapshot->StableReference();
+                        });
+                    RenderDenseStatusBadges(*snapshot, false, selected, favorite);
+                } else {
+                    const auto status = TranslateText(index_.IsPluginLoaded(entry.identity.plugin) ?
+                        "NPC unavailable" : "Plugin missing");
+                    ImGuiMCP::TextColored(*ImGuiMCP::GetStyleColorVec4(ImGuiMCP::ImGuiCol_TextDisabled),
+                        "%s", status);
+                }
+            }
+            if (BeginNpcResultCell(interaction, NpcTableColumn::Location, "##savedLocationCell", rowHeight)) {
+                if (snapshot) RenderNpcLocationCell(*snapshot, showSecondary);
+                else ImGuiMCP::TextUnformatted("-");
+            }
+            if (BeginNpcResultCell(interaction, NpcTableColumn::FormID, "##savedFormIdCell", rowHeight)) {
+                if (snapshot) ImGuiMCP::Text("%08X", snapshot->ReferenceRuntimeID());
+                else ImGuiMCP::Text("%06X", entry.identity.localID);
             }
             ApplyUnifiedRowBackground(interaction, selected);
             if (snapshot) HandleNpcRowActivation(interaction, *snapshot, source);
-            static_cast<void>(ImGuiMCP::TableSetColumnIndex(superCompact ? 2 : 3));
-            if (snapshot && settings_.rowButtonAction != kDisabledActionID) {
-                const auto width = (std::max)(
-                    52.0F,
-                    ImGuiMCP::GetContentRegionAvail().x * 0.58F);
-                RenderQuickActionButton(*snapshot, source, width);
-                ImGuiMCP::SameLine();
-            }
-            if (ImGuiMCP::Button(TranslateText("Remove"))) {
-                if (source == TargetSource::Favorite) {
-                    if (const auto removed = favorites_.Remove(entry.identity); !removed) {
-                        savedEntriesStatus_ = removed.error();
-                    }
-                } else if (source == TargetSource::Recent) {
-                    static_cast<void>(savedNpcs_.RemoveRecent(entry.identity));
+            if (ImGuiMCP::TableSetColumnIndex(static_cast<int>(NpcTableColumn::Action))) {
+                if (snapshot && settings_.rowButtonAction != kDisabledActionID) {
+                    const auto width = (std::max)(52.0F, ImGuiMCP::GetContentRegionAvail().x * 0.58F);
+                    RenderQuickActionButton(*snapshot, source, width);
+                    ImGuiMCP::SameLine();
                 }
-                ImGuiMCP::PopID();
-                ImGuiMCP::EndTable();
-                if (pushedColors > 0) ImGuiMCP::PopStyleColor(pushedColors);
-                return;
+                if (ImGuiMCP::Button(settings_.symbolListControls ? "X##Remove" : TranslateText("Remove"))) {
+                    if (source == TargetSource::Favorite) {
+                        if (const auto removed = favorites_.Remove(entry.identity); !removed) {
+                            savedEntriesStatus_ = removed.error();
+                        }
+                    } else if (source == TargetSource::Recent) {
+                        static_cast<void>(savedNpcs_.RemoveRecent(entry.identity));
+                    }
+                    ImGuiMCP::PopID();
+                    ImGuiMCP::EndTable();
+                    if (pushedColors > 0) ImGuiMCP::PopStyleColor(pushedColors);
+                    return;
+                }
+                if (settings_.symbolListControls) DelayedTooltip(TranslateText("Remove"));
             }
             ImGuiMCP::PopID();
         }

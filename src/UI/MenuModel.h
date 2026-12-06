@@ -1208,15 +1208,35 @@ namespace whereabouts::ui
         Clear
     };
 
-    using ControllerRows = std::array<std::string_view, 4>;
+    enum class NpcTableColumn
+    {
+        Name, Status, Location, FormID, Action
+    };
+
+    inline constexpr std::uint32_t kNpcTableDetailedColumns = 0b10111U;
+    inline constexpr std::uint32_t kNpcTableSuperCompactColumns = 0b11001U;
+    inline constexpr std::uint32_t kLocationTableColumns = 0b00111U;
+
+    [[nodiscard]] constexpr bool ResultColumnShown(std::uint32_t mask, int column) noexcept
+    {
+        return (mask & (1U << column)) != 0;
+    }
+
+    using ControllerRows = std::array<std::string_view, 6>;
+
+    [[nodiscard]] inline std::string SingleLineResultText(std::string text)
+    {
+        std::ranges::replace_if(text, [](char ch) { return ch == '\r' || ch == '\n'; }, ' ');
+        return text;
+    }
 
     [[nodiscard]] constexpr ControllerRows KeyboardRows(
         ControllerKeyboardLayout layout) noexcept
     {
         if (layout == ControllerKeyboardLayout::Qwerty) {
-            return {"QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM", "0123456789"};
+            return {"QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM", "0123456789", ".:_-|'(),", "/&!?+#@"};
         }
-        return {"ABCDEFGHI", "JKLMNOPQR", "STUVWXYZ", "0123456789"};
+        return {"ABCDEFGHI", "JKLMNOPQR", "STUVWXYZ", "0123456789", ".:_-|'(),", "/&!?+#@"};
     }
 
     [[nodiscard]] inline bool ApplyControllerEdit(
