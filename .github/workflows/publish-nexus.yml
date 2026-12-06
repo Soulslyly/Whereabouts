@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: nexus-publish
+  group: nexus-publish-${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'dry-run' || 'live' }}
   cancel-in-progress: false
 
 jobs:
@@ -43,7 +43,7 @@ jobs:
             primary: 'false'
     name: Nexus ${{ matrix.variant }}
     steps:
-      - name: Verify GitHub release asset
+      - name: Verify both GitHub release assets
         id: asset
         shell: python
         env:
@@ -70,23 +70,28 @@ jobs:
               raise SystemExit("Nexus uploads require a published stable release")
 
           version = tag[1:]
-          filename = f"Whereabouts-{version}-{os.environ['VARIANT']}.zip"
-          assets = [asset for asset in release["assets"] if asset["name"] == filename]
-          if len(assets) != 1 or assets[0]["state"] != "uploaded":
-              raise SystemExit(f"Release must contain exactly one uploaded {filename}")
-          subprocess.run(
-              ["gh", "release", "download", tag, "--repo", repo, "--pattern", filename],
-              check=True,
-          )
-          with Path(filename).open("rb") as archive:
-              digest = "sha256:" + hashlib.file_digest(archive, "sha256").hexdigest()
-          if digest != assets[0].get("digest"):
-              raise SystemExit(f"GitHub asset digest is missing or mismatched for {filename}")
-          print(f"Verified {filename} ({digest})")
+          filenames = {
+              variant: f"Whereabouts-{version}-{variant}.zip"
+              for variant in ("Main", "VR-Untested")
+          }
+          download = ["gh", "release", "download", tag, "--repo", repo]
+          for filename in filenames.values():
+              download.extend(["--pattern", filename])
+          subprocess.run(download, check=True)
+          for filename in filenames.values():
+              assets = [asset for asset in release["assets"] if asset["name"] == filename]
+              if len(assets) != 1 or assets[0]["state"] != "uploaded":
+                  raise SystemExit(f"Release must contain exactly one uploaded {filename}")
+              with Path(filename).open("rb") as archive:
+                  digest = "sha256:" + hashlib.file_digest(archive, "sha256").hexdigest()
+              if digest != assets[0].get("digest"):
+                  raise SystemExit(f"GitHub asset digest is missing or mismatched for {filename}")
+              print(f"Verified {filename} ({digest})")
 
           with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-              output.write(f"filename={filename}\nversion={version}\n")
-              if os.environ["VARIANT"] == "Main":
+              variant = os.environ["VARIANT"]
+              output.write(f"filename={filenames[variant]}\nversion={version}\n")
+              if variant == "Main":
                   delimiter = uuid.uuid4().hex
                   output.write(f"changelog<<{delimiter}\n{release['body'] or ''}\n{delimiter}\n")
 
