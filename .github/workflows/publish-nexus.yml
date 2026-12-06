@@ -253,7 +253,18 @@ jobs:
               print("Read-only comparison complete. No Nexus metadata was changed.")
               raise SystemExit(0)
 
-          if not actual.issubset(expected_set):
+          allowed_current = expected_set
+          # The published Main 2.2.0 lists Whereabouts 1.0.2 as a requirement.
+          # Only remove that exact standalone range from the two reviewed files.
+          if (previous_id, current_id) == ("7318625122616", "7318625124243"):
+              reviewed_previous = {
+                  frozenset({("7318625068376", None)}),
+                  frozenset({("7318625068895", None), ("7318625078347", None)}),
+                  frozenset({("7318625068338", None)}),
+              }
+              if expected_set == reviewed_previous:
+                  allowed_current = expected_set | {frozenset({("7318625076010", None)})}
+          if not actual.issubset(allowed_current):
               raise SystemExit("Current Main requirements differ from the previous version; review them before replacing")
           if actual != expected_set:
               request = requirements_request(current_id, {"dependency_definitions": expected})
