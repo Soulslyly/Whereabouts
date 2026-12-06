@@ -13,3 +13,10 @@
 11. Record final archive hashes and label the output a test candidate until all advertised runtime matrices pass.
 12. Test the same universal DLL on the exact 1.5.97/SKSE 2.0.20/legacy Address Library/BEES, 1.6.1170/SKSE 2.2.6/Address Library v12, and 1.7.104/SKSE 2.3.1/Address Library v13 environments before advertising those runtimes.
 13. Publish the single merged Main archive only after the applicable runtime gates pass. Publish source through the GitHub repository and version tag; never create or attach a Source ZIP.
+
+## Publishing the same ZIPs to Nexus Mods
+
+1. Put an API key from a Whereabouts Nexus mod team member in the repository's Actions secret named NEXUSMODS_API_KEY.
+2. Attach Whereabouts-VERSION-Main.zip and Whereabouts-VERSION-VR-Untested.zip to the GitHub release draft. Compare the uploaded SHA-256 digests with the hashes from the local validation report. Put the public changelog in the release body.
+3. Publish the stable vMAJOR.MINOR.PATCH release after in-game acceptance. The Nexus workflow verifies the GitHub assets and updates the existing Main and Miscellaneous VR file entries. Main updates the mod-page version and adds the release changelog.
+4. Check both workflow jobs and the Nexus Files tab. For an existing stable release, run the workflow manually with its tag and leave dry_run enabled to inspect the artifacts. Disable dry_run to upload any missing file version. If Main uploaded but its changelog failed, check the Nexus changelog separately before retrying.

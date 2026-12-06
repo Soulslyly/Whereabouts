@@ -1,0 +1,146 @@
+name: Publish stable release to Nexus Mods
+
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published GitHub release tag (vMAJOR.MINOR.PATCH)
+        required: true
+        type: string
+      dry_run:
+        description: Verify the release assets without uploading
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nexus-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'Soulslyly/Whereabouts' && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: Main
+            file_id: '7939710'
+            name: Whereabouts
+            category: main
+            description: Standard SE/AE build.
+            primary: 'true'
+          - variant: VR-Untested
+            file_id: '7968108'
+            name: Whereabouts VR Build
+            category: miscellaneous
+            description: Experimental Skyrim VR build. Build-validated; untested in game.
+            primary: 'false'
+    name: Nexus ${{ matrix.variant }}
+    steps:
+      - name: Verify GitHub release asset
+        id: asset
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          import hashlib
+          import json
+          import os
+          import re
+          import subprocess
+          import uuid
+          from pathlib import Path
+
+          tag = os.environ["RELEASE_TAG"]
+          if re.fullmatch(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", tag) is None:
+              raise SystemExit("Expected a stable release tag such as v2.2.0")
+          repo = os.environ["GITHUB_REPOSITORY"]
+          release = json.loads(subprocess.check_output(
+              ["gh", "api", f"repos/{repo}/releases/tags/{tag}"]
+          ))
+          if release["draft"] or release["prerelease"] or not release["published_at"]:
+              raise SystemExit("Nexus uploads require a published stable release")
+
+          version = tag[1:]
+          filename = f"Whereabouts-{version}-{os.environ['VARIANT']}.zip"
+          assets = [asset for asset in release["assets"] if asset["name"] == filename]
+          if len(assets) != 1 or assets[0]["state"] != "uploaded":
+              raise SystemExit(f"Release must contain exactly one uploaded {filename}")
+          subprocess.run(
+              ["gh", "release", "download", tag, "--repo", repo, "--pattern", filename],
+              check=True,
+          )
+          with Path(filename).open("rb") as archive:
+              digest = "sha256:" + hashlib.file_digest(archive, "sha256").hexdigest()
+          if digest != assets[0].get("digest"):
+              raise SystemExit(f"GitHub asset digest is missing or mismatched for {filename}")
+          print(f"Verified {filename} ({digest})")
+
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+              output.write(f"filename={filename}\nversion={version}\n")
+              if os.environ["VARIANT"] == "Main":
+                  delimiter = uuid.uuid4().hex
+                  output.write(f"changelog<<{delimiter}\n{release['body'] or ''}\n{delimiter}\n")
+
+      - name: Check Nexus file history
+        id: nexus
+        if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
+        shell: python
+        env:
+          NEXUS_API_KEY: ${{ secrets.NEXUSMODS_API_KEY }}
+          NEXUS_FILE_ID: ${{ matrix.file_id }}
+          RELEASE_VERSION: ${{ steps.asset.outputs.version }}
+        run: |
+          import json
+          import os
+          import re
+          from pathlib import Path
+          from urllib.request import Request, urlopen
+
+          api_key = os.environ["NEXUS_API_KEY"]
+          if not api_key:
+              raise SystemExit("Add the NEXUSMODS_API_KEY Actions secret")
+          file_id = os.environ["NEXUS_FILE_ID"]
+          request = Request(
+              f"https://api.nexusmods.com/v3/mod-files/{file_id}/versions",
+              headers={"apikey": api_key, "Accept": "application/json"},
+          )
+          with urlopen(request, timeout=30) as response:
+              versions = json.load(response)["data"]["versions"]
+          version = os.environ["RELEASE_VERSION"]
+          if any(entry["version"] == version for entry in versions):
+              print(f"Nexus file {file_id} already has version {version}; skipping")
+              raise SystemExit(0)
+          target = tuple(map(int, version.split(".")))
+          if any(
+              tuple(map(int, entry["version"].split("."))) > target
+              for entry in versions
+              if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", entry["version"])
+          ):
+              raise SystemExit(f"Nexus file {file_id} already has a newer release")
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+              output.write("upload=true\n")
+
+      - name: Upload new Nexus file version
+        if: steps.nexus.outputs.upload == 'true'
+        uses: Nexus-Mods/upload-action@98532f7670c27cbecc78fae03fa3e278147827e2 # v1.0.0-beta.11
+        with:
+          api_key: ${{ secrets.NEXUSMODS_API_KEY }}
+          file_id: ${{ matrix.file_id }}
+          filename: ${{ steps.asset.outputs.filename }}
+          version: ${{ steps.asset.outputs.version }}
+          display_name: ${{ matrix.name }}
+          description: ${{ matrix.description }}
+          category: ${{ matrix.category }}
+          primary_mod_manager_download: ${{ matrix.primary }}
+          update_mod_version: ${{ matrix.primary }}
+          mod_id: '7318624463355'
+          changelog: ${{ steps.asset.outputs.changelog }}
