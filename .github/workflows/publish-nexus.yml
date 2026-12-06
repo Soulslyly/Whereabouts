@@ -10,7 +10,7 @@ on:
         required: true
         type: string
       dry_run:
-        description: Verify the release assets without uploading
+        description: Verify assets and report Main requirements without changing Nexus
         default: true
         type: boolean
 
@@ -97,12 +97,13 @@ jobs:
 
       - name: Check Nexus file history
         id: nexus
-        if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
+        if: github.event_name != 'workflow_dispatch' || !inputs.dry_run || matrix.variant == 'Main'
         shell: python
         env:
           NEXUS_API_KEY: ${{ secrets.NEXUSMODS_API_KEY }}
           NEXUS_FILE_ID: ${{ matrix.file_id }}
           RELEASE_VERSION: ${{ steps.asset.outputs.version }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
         run: |
           import json
           import os
@@ -112,6 +113,9 @@ jobs:
 
           api_key = os.environ["NEXUS_API_KEY"]
           if not api_key:
+              if os.environ["DRY_RUN"] == "true":
+                  print("ZIPs checked. A Nexus API key is needed to compare published requirements.")
+                  raise SystemExit(0)
               raise SystemExit("Add the NEXUSMODS_API_KEY Actions secret")
           file_id = os.environ["NEXUS_FILE_ID"]
           request = Request(
@@ -121,6 +125,7 @@ jobs:
           with urlopen(request, timeout=30) as response:
               versions = json.load(response)["data"]["versions"]
           version = os.environ["RELEASE_VERSION"]
+
           def version_key(value):
               return tuple(map(int, value.split(".")))
 
@@ -144,10 +149,11 @@ jobs:
           with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
               if previous:
                   output.write(f"previous_version_id={previous['id']}\n")
+                  output.write(f"previous_version={previous['version']}\n")
               if existing:
                   output.write(f"version_id={existing[0]['id']}\n")
                   print(f"Nexus file {file_id} already has version {version}; skipping upload")
-              else:
+              elif os.environ["DRY_RUN"] != "true":
                   output.write("upload=true\n")
 
       - name: Upload new Nexus file version
@@ -168,13 +174,16 @@ jobs:
           mod_id: '7318624463355'
           changelog: ${{ steps.asset.outputs.changelog }}
 
-      - name: Preserve the previous Main file requirements
-        if: matrix.variant == 'Main' && steps.nexus.outputs.previous_version_id != ''
+      - name: Compare Main file requirements
+        if: matrix.variant == 'Main' && steps.nexus.outputs.previous_version_id != '' && (steps.upload.outputs.version_id != '' || steps.nexus.outputs.version_id != '')
         shell: python
         env:
           NEXUS_API_KEY: ${{ secrets.NEXUSMODS_API_KEY }}
           PREVIOUS_VERSION_ID: ${{ steps.nexus.outputs.previous_version_id }}
           CURRENT_VERSION_ID: ${{ steps.upload.outputs.version_id || steps.nexus.outputs.version_id }}
+          PREVIOUS_VERSION: ${{ steps.nexus.outputs.previous_version }}
+          CURRENT_VERSION: ${{ steps.asset.outputs.version }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
         run: |
           import json
           import os
@@ -193,9 +202,11 @@ jobs:
                   method="PUT" if payload is not None else "GET",
               )
 
-          def definitions(version_id):
+          def read_definitions(version_id):
               with urlopen(requirements_request(version_id), timeout=30) as response:
-                  stored = json.load(response)["dependency_definitions"]
+                  return json.load(response)["dependency_definitions"]
+
+          def definitions(stored):
               return [
                   {"ranges": [
                       {
@@ -207,6 +218,20 @@ jobs:
                   for definition in stored
               ]
 
+          def report(version, stored):
+              print(f"Main {version}: {len(stored)} requirement groups")
+              for index, definition in enumerate(stored, start=1):
+                  alternatives = []
+                  for item in definition["ranges"]:
+                      file = item["target_mod_file"]
+                      lower = item["min_version"]
+                      upper = item["max_version"]
+                      bounds = f"from {lower['version']} [{lower['id']}]"
+                      if upper:
+                          bounds += f" through {upper['version']} [{upper['id']}]"
+                      alternatives.append(f"{file['mod']['name']} / {file['name']} ({bounds})")
+                  print(f"  {index}. " + " OR ".join(alternatives))
+
           def comparable(definitions):
               return {
                   frozenset((item["min_version_id"], item["max_version_id"]) for item in entry["ranges"])
@@ -217,9 +242,17 @@ jobs:
           current_id = os.environ["CURRENT_VERSION_ID"]
           if not current_id or previous_id == current_id:
               raise SystemExit("Expected two distinct Main file version IDs")
-          expected = definitions(previous_id)
-          actual = comparable(definitions(current_id))
+          previous = read_definitions(previous_id)
+          current = read_definitions(current_id)
+          expected = definitions(previous)
+          actual = comparable(definitions(current))
           expected_set = comparable(expected)
+          report(os.environ["PREVIOUS_VERSION"], previous)
+          report(os.environ["CURRENT_VERSION"], current)
+          if os.environ["DRY_RUN"] == "true":
+              print("Read-only comparison complete. No Nexus metadata was changed.")
+              raise SystemExit(0)
+
           if not actual.issubset(expected_set):
               raise SystemExit("Current Main requirements differ from the previous version; review them before replacing")
           if actual != expected_set:
@@ -227,6 +260,6 @@ jobs:
               with urlopen(request, timeout=30) as response:
                   if response.status != 204:
                       raise SystemExit("Nexus did not confirm the Main requirements update")
-              if comparable(definitions(current_id)) != expected_set:
+              if comparable(definitions(read_definitions(current_id))) != expected_set:
                   raise SystemExit("Nexus Main requirements verification failed")
           print(f"Verified {len(expected)} Main file requirement definitions")
