@@ -203,7 +203,7 @@ namespace whereabouts::ui
                         ImGuiMCP::Text("%08X", entry.runtimeFormID);
                     }
                     if (ImGuiMCP::TableSetColumnIndex(static_cast<int>(NpcTableColumn::Action))) {
-                        if (ImGuiMCP::Button(settings_.symbolListControls ? "X##RemoveRecord" : TranslateText("Remove Record"))) {
+                        if (ImGuiMCP::Button(TranslateText("Remove Record"))) {
                             static_cast<void>(savedNpcs_.RemoveTrackedDeath(entry));
                             ImGuiMCP::PopID();
                             ImGuiMCP::EndTable();

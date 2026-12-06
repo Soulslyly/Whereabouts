@@ -1,5 +1,5 @@
-Whereabouts 2.2.0-test.3
-Parent: Whereabouts 2.2.0-test.2
-Status: Local SE/AE UI test candidate
+Whereabouts 2.2.0
+Parent: Whereabouts 2.2.0-test.3
+Status: SE/AE release candidate with a separate experimental VR build
 Runtime development target: Skyrim 1.6.1170
 CommonLibSSE-NG: v7.2.0 (7a60f4de794095d7b0f8928d1b930a52e9a7da83)

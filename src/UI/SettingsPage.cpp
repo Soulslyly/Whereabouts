@@ -189,7 +189,6 @@ namespace whereabouts::ui
             ImGuiMCP::EndCombo();
         }
         DelayedTooltip(TranslateText("Presets set the default density and columns. Right-click a result header to change its columns."));
-        saveNow |= ImGuiMCP::Checkbox(TranslateText("Use symbols for list controls"), &settings_.symbolListControls);
         if (ImGuiMCP::CollapsingHeader(TranslateText("Density overrides"))) {
             ImGuiMCP::TextWrapped("%s", TranslateText(
                 "Use Global follows the top-level density. Overrides apply immediately."));

@@ -2686,14 +2686,12 @@ namespace whereabouts::ui
         const auto page = VisibleSavedListPage(filteredCount, pageCapacity, pagination);
         ImGuiMCP::PushID(id);
         ImGuiMCP::BeginDisabled(pagination.showAll || page.page == 0);
-        if (ImGuiMCP::Button(settings_.symbolListControls ? "<##Previous" : TranslateText("Previous"))) --pagination.page;
+        if (ImGuiMCP::Button(TranslateText("Previous"))) --pagination.page;
         ImGuiMCP::EndDisabled();
-        if (settings_.symbolListControls) DelayedTooltip(TranslateText("Previous"));
         ImGuiMCP::SameLine();
         ImGuiMCP::BeginDisabled(pagination.showAll || page.page + 1 >= page.pageCount);
-        if (ImGuiMCP::Button(settings_.symbolListControls ? ">##Next" : TranslateText("Next"))) ++pagination.page;
+        if (ImGuiMCP::Button(TranslateText("Next"))) ++pagination.page;
         ImGuiMCP::EndDisabled();
-        if (settings_.symbolListControls) DelayedTooltip(TranslateText("Next"));
         ImGuiMCP::SameLine();
         const auto pageLabel = TranslateFormat("Page {} of {}", page.page + 1, page.pageCount);
         ImGuiMCP::TextUnformatted(pageLabel.c_str());
@@ -2866,7 +2864,7 @@ namespace whereabouts::ui
                     RenderQuickActionButton(*snapshot, source, width);
                     ImGuiMCP::SameLine();
                 }
-                if (ImGuiMCP::Button(settings_.symbolListControls ? "X##Remove" : TranslateText("Remove"))) {
+                if (ImGuiMCP::Button(TranslateText("Remove"))) {
                     if (source == TargetSource::Favorite) {
                         if (const auto removed = favorites_.Remove(entry.identity); !removed) {
                             savedEntriesStatus_ = removed.error();
@@ -2879,7 +2877,6 @@ namespace whereabouts::ui
                     if (pushedColors > 0) ImGuiMCP::PopStyleColor(pushedColors);
                     return;
                 }
-                if (settings_.symbolListControls) DelayedTooltip(TranslateText("Remove"));
             }
             ImGuiMCP::PopID();
         }

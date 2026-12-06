@@ -558,7 +558,6 @@ $Whereabouts_GlobalUiDensity	Global UI density
 $Whereabouts_UiPreset	UI preset		Settings preset control
 $Whereabouts_UiPresetHelp	Presets set the default density and columns. Right-click a result header to change its columns.		Preset tooltip
 $Whereabouts_ResetPresetCustomizations	Reset preset customizations		Settings button
-$Whereabouts_SymbolListControls	Use symbols for list controls		Settings checkbox
 $Whereabouts_DensityOverrides	Density overrides		
 $Whereabouts_UseGlobal	Use Global		
 $Whereabouts_DensityOverridesHelp	Use Global follows the top-level density. Overrides apply immediately.		

@@ -305,7 +305,6 @@ namespace whereabouts
             }
             WHEREABOUTS_BOOL("interface.keepopenafterinlinecommand", keepOpenAfterInlineCommand)
             WHEREABOUTS_BOOL("interface.rememberfilters", rememberFilters)
-            WHEREABOUTS_BOOL("interface.symbollistcontrols", symbolListControls)
             if (path == "interface.controllerkeyboardlayout") {
                 const auto parsed = ParseControllerKeyboardLayout(value);
                 if (!parsed) return false;
@@ -634,7 +633,6 @@ namespace whereabouts
                << "[Interface]\n"
                << "KeepOpenAfterInlineCommand=" << BoolText(settings.keepOpenAfterInlineCommand) << '\n'
                << "RememberFilters=" << BoolText(settings.rememberFilters) << '\n'
-               << "SymbolListControls=" << BoolText(settings.symbolListControls) << '\n'
                << "ControllerKeyboardLayout=" <<
                     ControllerKeyboardLayoutText(settings.controllerKeyboardLayout) << '\n'
                << "DistanceUnit=" << DistanceUnitText(settings.distanceUnit) << '\n'

@@ -1,21 +1,13 @@
 # Changelog
 
-## 2.2.0-test.3
+## 2.2.0
 
-- Measure the actual NPC result row height for clipping, and give the dedicated Locations list the same end clearance.
-- Default to QWERTY and provide the virtual keyboard in every search field, including filter pickers. Add punctuation for plugin IDs and names.
-- Use Detailed, Compact, and Super Compact as UI presets, with per-area overrides and right-click result column controls. Add optional symbols for list controls.
-- Use the searchable colon format when copying a recorded cell identity from NPC details.
-
-## 2.2.0-test.2
-
-- Record startup, save load, and Search-index milestones in WhereaboutsTiming.log across game launches.
-
-## 2.2.0-test.1
-
-- Build Search dropdown options on demand and reuse them until the index changes.
-- Find locations by plugin filename or a numeric fragment when there is no matching ID. Show a search error for malformed plugin IDs.
-- Match interior cell names in the NPC Location filter and recorded cell names in the Inspector and saved lists.
+- Keep the last NPC and Location rows fully visible at the bottom of Search and Locations.
+- Build Search filter options on demand and reuse them until the search index changes.
+- Find locations by plugin filename or numeric fragment, match observed interior cell names in the NPC Location filter, and show an error for malformed plugin IDs.
+- Find NPCs by recorded cell in the Inspector and saved lists, and copy recorded cell IDs in searchable format.
+- Default to QWERTY for new settings and make the virtual keyboard available in every search field, including filter pickers. Add punctuation for plugin IDs and names.
+- Add Detailed, Compact, and Super Compact UI presets with per-area overrides and right-click controls for showing and hiding table columns.
 
 ## 2.1.4 - Location rendering and save-load performance
 

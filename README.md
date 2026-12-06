@@ -43,6 +43,7 @@ Standard SKSE translation files are included for all nine Skyrim Special Edition
 - Potential Follower Yes/No filter based on Skyrim's default potential-follower faction; this is descriptive and does not guarantee that recruitment dialogue is currently available
 - Case-insensitive name, FormID, stable identity, and EditorID search with conservative submitted-search typo suggestions
 - Unified whole-row NPC selection, Detailed/Compact/Super Compact result density, resizable/reorderable tables, Name/Status/Location header sorting, Random order, and a draggable Search results/details divider
+- UI presets with per-area density overrides and right-click column visibility controls
 - Travel, Bring, Inventory, Track, Enable/Disable, Stop Combat, Copy NPC Report, Select in Console, and Favorite commands
 - Separate Essential and Protected tags plus one flag dropdown for Make Essential, Make Protected, Remove Flags, and session-only Restore Original Flags
 - Eight configurable validated custom console-command slots, four disabled examples, command visibility/order, and independent row-button and double-click actions that always target one NPC; enabled custom commands execute immediately after validation
@@ -51,7 +52,7 @@ Standard SKSE translation files are included for all nine Skyrim Special Edition
 - Disabled-NPC relocation requires explicit confirmation, enables the NPC first, and can be cancelled
 - Favorites stored per save by default, with an optional Share Favorites between saves setting that synchronizes stable plugin/local identities across playthroughs
 - Unique most-recent-first selections stored per save, with list search, pagination, transient Show all, and whole-page scrolling on Favorites, Recent, and Tracked
-- Virtual Keyboard with Alphabetical and QWERTY layouts, live previews, and exact Cancel restoration
+- Virtual Keyboard in every search field, with QWERTY as the new-settings default, an Alphabetical layout, and punctuation for names and plugin IDs
 - Distance shown in meters by default, with feet and raw game-unit alternatives
 - One tracking save-data warning per save, a persistent marker quest matching the original working lifecycle, and silent marker repair after load or a manual index refresh
 - Dead tracked NPCs keep their marker while the body exists; after Skyrim makes a body unavailable, the marker slot is freed and a removable per-save missing-body record remains

@@ -117,7 +117,6 @@ namespace whereabouts
         bool shareFavoritesAcrossSaves{false};
         bool enableAdvancedFilters{true};
         bool showActiveFilterNames{true};
-        bool symbolListControls{false};
         bool showCommandConfirmations{true};
         std::uint32_t customCommandExamplesVersion{0};
         std::string rowButtonAction{std::string(kDisabledActionID)};
