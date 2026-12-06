@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.0-test.2
+
+- Record startup, save load, and Search-index milestones in WhereaboutsTiming.log across game launches.
+
 ## 2.2.0-test.1
 
 - Build Search dropdown options on demand and reuse them until the index changes.

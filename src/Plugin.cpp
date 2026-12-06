@@ -8,6 +8,7 @@
 #include "Compatibility/VrEnvironmentCompatibility.h"
 #include "Lifecycle/CallbackGuard.h"
 #include "Lifecycle/ProcessContext.h"
+#include "Lifecycle/StartupTiming.h"
 #include "Persistence/Serialization.h"
 #include "Persistence/SkseSerialization.h"
 #include "Persistence/Settings.h"
@@ -18,6 +19,10 @@
 #include "UI/Menu.h"
 #include "UI/Localization.h"
 #include "WhereaboutsVersion.h"
+
+#include <Windows.h>
+
+#include <mutex>
 
 namespace
 {
@@ -40,6 +45,108 @@ namespace
         try { logger::error("Contained exception at a Whereabouts callback boundary"); }
         catch (...) {}
     }
+
+    using TimingEvent = whereabouts::StartupTimingEvent;
+
+    std::string_view TimingEventName(TimingEvent event) noexcept
+    {
+        switch (event) {
+        case TimingEvent::PluginLoaded: return "plugin_loaded";
+        case TimingEvent::DataLoaded: return "data_loaded";
+        case TimingEvent::MainMenuOpened: return "main_menu_opened";
+        case TimingEvent::LoadingMenuOpened: return "loading_menu_opened";
+        case TimingEvent::LoadingMenuClosed: return "loading_menu_closed";
+        case TimingEvent::LoadStarted: return "load_started";
+        case TimingEvent::LoadSucceeded: return "game_load_succeeded";
+        case TimingEvent::LoadFailed: return "game_load_failed";
+        case TimingEvent::SearchReady: return "search_ready";
+        case TimingEvent::SearchNotReady: return "search_not_ready";
+        }
+        return "unknown";
+    }
+
+    std::uint64_t FileTimeTicks(FILETIME value) noexcept
+    {
+        return (static_cast<std::uint64_t>(value.dwHighDateTime) << 32) | value.dwLowDateTime;
+    }
+
+    class StartupTimingRecorder final : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
+    {
+    public:
+        void Start() noexcept
+        {
+            whereabouts::GuardCallbackVoid([this] {
+                const auto directory = SKSE::log::log_directory();
+                if (!directory) return;
+
+                FILETIME created{}, exited{}, kernel{}, user{};
+                if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) {
+                    FILETIME nowFileTime{};
+                    GetSystemTimeAsFileTime(&nowFileTime);
+                    const auto sampled = whereabouts::StartupTiming::Clock::now();
+                    runStart_ = FileTimeTicks(created);
+                    const auto sampledTicks = FileTimeTicks(nowFileTime);
+                    if (sampledTicks >= runStart_) {
+                        timing_.SetProcessStart(sampled -
+                            std::chrono::milliseconds((sampledTicks - runStart_) / 10'000));
+                    }
+                }
+                const auto path = *directory / "WhereaboutsTiming.log";
+                auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(path.string(), false);
+                log_ = std::make_unique<spdlog::logger>("WhereaboutsTiming", std::move(sink));
+                log_->set_pattern("[%Y-%m-%d %H:%M:%S.%e] %v");
+                log_->flush_on(spdlog::level::info);
+                Record(TimingEvent::PluginLoaded);
+            }, LogContainedCallbackException);
+        }
+
+        void ListenForMenus() noexcept
+        {
+            whereabouts::GuardCallbackVoid([this] {
+                if (!log_ || listening_) return;
+                if (auto* ui = RE::UI::GetSingleton()) {
+                    ui->AddEventSink<RE::MenuOpenCloseEvent>(this);
+                    listening_ = true;
+                }
+            }, LogContainedCallbackException);
+        }
+
+        void Record(TimingEvent event) noexcept
+        {
+            whereabouts::GuardCallbackVoid([this, event] {
+                std::scoped_lock lock(mutex_);
+                if (!log_) return;
+                const auto sample = timing_.Observe(event, whereabouts::StartupTiming::Clock::now());
+                if (!sample) return;
+                log_->info(
+                    "build={} pid={} run_start={} event={} process_ms={} load={} load_ms={} main_menu_to_first_load_ms={}",
+                    whereabouts::version::kDisplay, GetCurrentProcessId(), runStart_,
+                    TimingEventName(event), sample->processMs, sample->loadNumber,
+                    sample->loadMs, sample->mainMenuToFirstLoadMs);
+            }, LogContainedCallbackException);
+        }
+
+        RE::BSEventNotifyControl ProcessEvent(
+            const RE::MenuOpenCloseEvent* event,
+            RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
+        {
+            if (event && event->menuName == RE::MainMenu::MENU_NAME && event->opening) {
+                Record(TimingEvent::MainMenuOpened);
+            } else if (event && event->menuName == RE::LoadingMenu::MENU_NAME) {
+                Record(event->opening ? TimingEvent::LoadingMenuOpened : TimingEvent::LoadingMenuClosed);
+            }
+            return RE::BSEventNotifyControl::kContinue;
+        }
+
+    private:
+        std::mutex mutex_;
+        whereabouts::StartupTiming timing_;
+        std::unique_ptr<spdlog::logger> log_;
+        std::uint64_t runStart_{0};
+        bool listening_{false};
+    };
+
+    StartupTimingRecorder startupTiming;
 
     void __stdcall OnMenuEvent(SKSEMenuFramework::Model::EventType eventType)
     {
@@ -96,12 +203,22 @@ namespace
         auto* context = Context();
         if (!message || !context) return;
 
-        if (message->type == SKSE::MessagingInterface::kNewGame ||
-            message->type == SKSE::MessagingInterface::kPostLoadGame) {
+        if (message->type == SKSE::MessagingInterface::kPreLoadGame) {
+            startupTiming.Record(TimingEvent::LoadStarted);
+            return;
+        }
+        const bool postLoad = message->type == SKSE::MessagingInterface::kPostLoadGame;
+        // SKSE encodes the load result as the pointer value, not a pointed-to bool.
+        const bool loaded = postLoad && message->data != nullptr;
+        if (postLoad) {
+            startupTiming.Record(loaded ? TimingEvent::LoadSucceeded : TimingEvent::LoadFailed);
+        }
+        if (postLoad || message->type == SKSE::MessagingInterface::kNewGame) {
             if (message->type == SKSE::MessagingInterface::kNewGame) context->savedNpcs.Clear();
             const auto token = context->BeginSessionBoundary(true);
             if (!context->ResumeSession(token)) {
                 logger::warn("Session boundary {} became stale before resume", token.value);
+                if (loaded) startupTiming.Record(TimingEvent::SearchNotReady);
                 return;
             }
             if (const auto merged = context->favorites.MergeSharedForSession(); !merged) {
@@ -113,16 +230,20 @@ namespace
                 message->type == SKSE::MessagingInterface::kNewGame ? "New Game" : "Post Load");
             if (!context->runtimeReady.load(std::memory_order_acquire)) {
                 logger::warn("Runtime capability is unavailable; index rebuild skipped");
+                if (loaded) startupTiming.Record(TimingEvent::SearchNotReady);
                 return;
             }
-            static_cast<void>(context->indexCoordinator.RebuildNow(
+            const auto ready = context->indexCoordinator.RebuildNow(
                 message->type == SKSE::MessagingInterface::kNewGame ?
                     whereabouts::IndexRequestReason::NewGame :
-                    whereabouts::IndexRequestReason::PostLoad));
+                    whereabouts::IndexRequestReason::PostLoad);
+            if (loaded) startupTiming.Record(ready ? TimingEvent::SearchReady : TimingEvent::SearchNotReady);
             return;
         }
 
         if (message->type != SKSE::MessagingInterface::kDataLoaded) return;
+        startupTiming.Record(TimingEvent::DataLoaded);
+        startupTiming.ListenForMenus();
 
         const auto vrProbe = whereabouts::ProbeLoadedVrEnvironment();
         const auto vrCompatibility = whereabouts::DecideVrEnvironmentCompatibility(
@@ -278,6 +399,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse)
         if (!skse) return false;
         SKSE::Init(skse);
         SetupLogging();
+        startupTiming.Start();
 
         const auto* tasks = SKSE::GetTaskInterface();
         const auto* serialization = SKSE::GetSerializationInterface();
